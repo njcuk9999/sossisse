@@ -22,9 +22,11 @@ from astropy.table import Table
 
 from aperocore import math as mp
 from aperocore.core import drs_log
+from aperocore.constants import custom_const_classes
 
 from sossisse.core import io
 from sossisse.core import base
+from sossisse.core import constants
 from sossisse.core import exceptions
 from sossisse.core.exceptions import SossisseConstantException
 from sossisse.general.datacube import DataCube
@@ -340,7 +342,8 @@ class JWST_NIRSPEC(default.Instrument):
         header = fits.getheader(filename, ext=0)
         detector = str(header.get('DETECTOR', '')).strip().upper()
         wave_file = str(self.params['GENERAL.WAVE_FILE'])
-        wave_type = self.params['GENERAL.WAVE_FILE_TYPE']
+        # the reader is set by the WAVE_FILE product (x1dints -> ext1d)
+        wave_type = constants.wave_file_reader(self.params)
         calibration_path = self.params['PATHS.CALIBPATH']
         wave_path = os.path.abspath(os.path.join(calibration_path, wave_file))
         cache_key = (detector, wave_type, wave_path)
@@ -1038,9 +1041,15 @@ def detector_children(inst):
         # Detector identity remains a one-element trace selection for
         # workflows.
         params['GENERAL.TRACES'] = [trace]
+        # Keep the wavelength product configured on the parent WAVE_FILE.
+        wave_product = custom_const_classes.get_file_product(
+            params, 'GENERAL.WAVE_FILE')
         # Replace any parent scalar/list with this detector's resolved
         # solution.
         params['GENERAL.WAVE_FILE'] = solutions[trace]
+        # Re-attach the product to the child's single solution.
+        custom_const_classes.set_file_product(params, 'GENERAL.WAVE_FILE',
+                                              wave_product)
         # Optional image calibrations are copied; position files are reset.
         for key in ('BKGFILE', 'FLATFILE', 'POS_FILE'):
             # Read the configured source before replacing any child path.

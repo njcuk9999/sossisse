@@ -10,6 +10,7 @@ import pytest
 from astropy.io import fits
 from astropy.table import Table
 
+from aperocore.constants import custom_const_classes
 from aperocore.constants.param_functions import ParamDict
 
 from sossisse.core.exceptions import SossisseConstantException
@@ -190,7 +191,8 @@ def make_instrument(tmp_path, traces=None):
             fits.BinTableHDU(wave_table)]).writeto(path)
         waves.append(path.name)
     params.set('GENERAL.WAVE_FILE', waves, source='test')
-    params.set('GENERAL.WAVE_FILE_TYPE', 'fits', source='test')
+    custom_const_classes.set_file_product(params, 'GENERAL.WAVE_FILE',
+                                          'fits')
     params.set('GENERAL.PREFIX', 'target', source='test')
     params.set('WLC.INPUTS.JUMP_INTS', None, source='test')
     for key in ('BKGFILE', 'FLATFILE', 'POS_FILE'):

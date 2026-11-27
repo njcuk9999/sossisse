@@ -12,6 +12,8 @@ import sys
 from typing import List
 
 from aperocore.base import base as aperobase
+from aperocore.constants import custom_const_classes
+from aperocore.constants import file_sources
 from aperocore.constants import load_functions
 from aperocore.constants.param_functions import ParamDict
 from aperocore.core import drs_log
@@ -65,7 +67,10 @@ def _load_yaml_parameters(filename: str, params: ParamDict) -> ParamDict:
     yaml_data = aperobase.load_yaml(filename)
     if yaml_data is None:
         return params
-    flat_values = load_functions._to_flat_dict(yaml_data)
+    # keep mapping constants (e.g. FILES: {filelist:, source:}) together
+    leaf_keys = load_functions._dictionary_const_paths(params.instances)
+    flat_values = load_functions._to_flat_dict(yaml_data,
+                                               leaf_keys=leaf_keys)
     # Preserve the shared source accounting and all other Const validation.
     sources = load_functions.update_sources(params, flat_values, filename)
     load_args = [flat_values, sources, params.instances, params]
@@ -197,12 +202,20 @@ def get_parameters(no_yaml: bool = False,
     # -------------------------------------------------------------------------
     # deal with downloading the data (setup mode only)
     if setup_mode and params['__SOURCE__'] == 'SOSSISSE':
-        # get the demo local value
-        demolocal = params.get('GLOBAL.LOCAL_DOWNLOAD_DATA', None)
-        demosymlink = params.get('GLOBAL.DEMO_SYMLINK_DATA', False)
-        # ask for data download
-        load_functions.download_data(params, demolocal=demolocal,
-                                     demosymlink=demosymlink)
+        # ask whether to download online input files now (the yaml is
+        #   written from params below so it receives the filelists)
+        file_keys = file_sources.find_file_keys(params)
+        summary = dict()
+        for file_key in file_keys:
+            fileobj = custom_const_classes.get_fileobj(params[file_key])
+            if fileobj is not None and fileobj.online:
+                summary[file_key] = fileobj.source
+        if len(summary) > 0:
+            dout = file_sources.ask_download_now(params, summary)
+            download_now, demolocal, demosymlink = dout
+            if download_now:
+                rkwargs = dict(demolocal=demolocal, demosymlink=demosymlink)
+                file_sources.resolve_files(params, **rkwargs)
     # -------------------------------------------------------------------------
     # copy pos file to TEMP path
     posfile = params['GENERAL.POS_FILE']
@@ -357,6 +370,13 @@ def run_time_params(params: ParamDict, only_create: bool = False
         paths['OUT_PATH'] = os.path.join(paths['RUN_PATH'], 'outputs')
         paths.set_source('OUT_PATH', func_name)
     io.create_directory(paths['OUT_PATH'])
+    # -------------------------------------------------------------------------
+    # download online input files (source: mast / pogos) when running
+    #   standalone (POGOS downloads them before calling SOSSISSE)
+    # -------------------------------------------------------------------------
+    if not only_create and params['__SOURCE__'] == 'SOSSISSE':
+        rkwargs = dict(yaml_file=inputs['PARAM_FILE'])
+        file_sources.resolve_files(params, **rkwargs)
     # -------------------------------------------------------------------------
     # load the raw files
     # -------------------------------------------------------------------------

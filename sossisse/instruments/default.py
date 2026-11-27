@@ -33,6 +33,7 @@ from tqdm import tqdm
 
 from aperocore import math as mp
 from aperocore.constants import param_functions
+from aperocore.constants import custom_const_classes
 from aperocore.core import drs_log
 from sossisse.core import base
 from sossisse.core import constants
@@ -974,7 +975,8 @@ class Instrument:
         # Validate before DataCube construction or any raw pixel reads.
         memory_value = self.params.rget('GENERAL.MAX_MATH_MEMORY_GB',
                         required=True, func=func_name)
-        max_math_memory_gb = constants.MathMemoryConst.memory(memory_value)
+        memory_args = [memory_value, exceptions.SossisseConstantException]
+        max_math_memory_gb = constants.MathMemoryConst.memory(*memory_args)
         temp_ini_cube = self.get_variable('TEMP_INI_CUBE', func_name)
         input_files = self.params.rget('GENERAL.FILES', required=True,
                                        func=func_name)
@@ -1347,13 +1349,14 @@ class Instrument:
         return datacube
 
     def apply_dq(self, datacube: DataCube) -> DataCube:
-        """Apply the DQ whitelist and maximum bad-integration fraction.
+        """Mask DQ samples, entire pixel histories, or both.
 
-        Count integrations with unlisted DQ values per spatial pixel across
-        the active DataCube/jump. A bad fraction at most DQ_THRESHOLD passes:
-        0 allows no bad integrations, 0.5 allows half, and 1 allows all.
-        Pixels above the threshold are masked in every integration. Otherwise,
-        only individual samples with unlisted DQ values are masked.
+        "per integration" masks each sample whose DQ is not exactly one of
+        VALID_DQ. "across timeseries" counts those bad samples per pixel over
+        the active DataCube/jump and masks the entire pixel history only when
+        its bad fraction exceeds DQ_THRESHOLD; individual bad samples in
+        passing histories remain unchanged. "both" applies both masks.
+        Equality with the threshold passes; NaN/inf DQ values are bad.
 
         :param datacube: bounded, aligned SCI/ERR/DQ working-product manager
         :return: same manager; rejected SCI becomes NaN and ERR becomes inf,
@@ -1385,20 +1388,37 @@ class Instrument:
             raise exceptions.SossisseConstantException(
             'VALID_DQ must be a nonempty list of distinct '
             'nonnegative integers')
-        threshold = input_params.rget('DQ_THRESHOLD', required=True,
-                                      func=func_name)
-        if (isinstance(threshold, (bool, np.bool_))
-            or not isinstance(threshold, (int, float, np.integer,
-                               np.floating))
-            or not 0 <= threshold <= 1):
+        method = input_params.rget('DQ_METHOD', required=True, func=func_name)
+        if (not isinstance(method, str)
+            or method not in ('per integration', 'across timeseries', 'both')):
             raise exceptions.SossisseConstantException(
-            'DQ_THRESHOLD must be a finite fraction in [0, 1]')
-        threshold = float(threshold)
+                'DQ_METHOD must be "per integration", "across timeseries" '
+                'or "both"')
+        per_integration = method in ('per integration', 'both')
+        across_timeseries = method in ('across timeseries', 'both')
+        threshold = 0.0
+        if across_timeseries:
+            threshold = input_params.rget('DQ_THRESHOLD', required=True,
+                                          func=func_name)
+            if (isinstance(threshold, (bool, np.bool_))
+                or not isinstance(threshold, (int, float, np.integer,
+                                   np.floating))
+                or not 0 <= threshold <= 1):
+                raise exceptions.SossisseConstantException(
+                'DQ_THRESHOLD must be a finite fraction in [0, 1]')
+            threshold = float(threshold)
         use_temp = self.params.rget('GENERAL.USE_TEMPORARY', required=True,
                                     func=func_name)
-        # A new rule identity invalidates cached minimum-accepted-fraction masks.
-        signature = dict(rule='maximum-bad-fraction-v3',
-                         valid_dq=sorted(valid_dq), threshold=threshold)
+        # Record each applied rule explicitly; the threshold affects only the
+        # timeseries rule. This also invalidates products from the old rule.
+        rules = []
+        if per_integration:
+            rules.append('per-integration-dq')
+        if across_timeseries:
+            rules.append('timeseries-dq')
+        signature: Dict[str, Any] = dict(rules=rules, valid_dq=sorted(valid_dq))
+        if across_timeseries:
+            signature['threshold'] = threshold
         products = datacube.plan_stage('dq', signature)
         if use_temp and datacube.products_valid(products):
             # A complete hit needs no science/DQ block reads or recounting.
@@ -1408,30 +1428,30 @@ class Instrument:
         # ---------------------------------------------------------------------
         # First pass: count bad integrations across the active selection.
         # ---------------------------------------------------------------------
-        bad_count = np.zeros(datacube.shape[1:], dtype=np.int64)
-        for _, arrays in datacube.iter_integrations():
-            # Only exact listed values are good; NaN/inf are bad as well.
-            quality = arrays['DQ']
-            bad_count += np.count_nonzero(~np.isin(quality, valid_dq), axis=0)
-            # Do not keep the last image block alive during the second pass.
-            del quality, arrays
+        pixel_mask = None
+        if across_timeseries:
+            bad_count = np.zeros(datacube.shape[1:], dtype=np.int64)
+            for _, arrays in datacube.iter_integrations():
+                quality = arrays['DQ']
+                bad_count += np.count_nonzero(~np.isin(quality, valid_dq), axis=0)
+                del quality, arrays
 
-        # Equality passes: the configured fraction is the maximum allowed bad.
-        n_integrations = len(datacube)
-        bad_fraction = bad_count / n_integrations
-        pixel_mask = bad_fraction <= threshold
-        rejected_pixels = np.count_nonzero(~pixel_mask)
-        total_pixels = pixel_mask.size
-        max_bad_integrations = int(np.floor(threshold * n_integrations))
-        bad_samples = int(bad_count.sum())
-        total_samples = n_integrations * total_pixels
-        bad_fraction_all = bad_samples / total_samples
-        msg = (f'{rejected_pixels}/{total_pixels} spatial pixels rejected '
-               f'(bad integrations > {max_bad_integrations}/'
-               f'{n_integrations}; DQ_THRESHOLD={threshold:g}); '
-               f'bad samples={bad_samples}/{total_samples} '
-               f'({bad_fraction_all:.1%})')
-        WLOG(self.params, 'info', msg)
+            # A pixel passes when its bad fraction equals the threshold.
+            n_integrations = len(datacube)
+            bad_fraction = bad_count / n_integrations
+            pixel_mask = bad_fraction <= threshold
+            rejected_pixels = np.count_nonzero(~pixel_mask)
+            total_pixels = pixel_mask.size
+            max_bad_integrations = int(np.floor(threshold * n_integrations))
+            bad_samples = int(bad_count.sum())
+            total_samples = n_integrations * total_pixels
+            bad_fraction_all = bad_samples / total_samples
+            msg = (f'{rejected_pixels}/{total_pixels} spatial pixels rejected '
+                   f'(bad integrations > {max_bad_integrations}/'
+                   f'{n_integrations}; DQ_THRESHOLD={threshold:g}); '
+                   f'bad samples={bad_samples}/{total_samples} '
+                   f'({bad_fraction_all:.1%})')
+            WLOG(self.params, 'info', msg)
 
         # ---------------------------------------------------------------------
         # Second pass: mask science/errors and persist unchanged DQ per block.
@@ -1440,8 +1460,15 @@ class Instrument:
                                          datacube.iter_integrations()):
             flux = arrays['FLUX']
             err = arrays['ERR']
-            sample_mask = np.isin(arrays['DQ'], valid_dq)
-            sample_mask &= pixel_mask[None, :, :]
+            # The per-integration rule rejects only the samples with bad DQ.
+            if per_integration:
+                sample_mask = np.isin(arrays['DQ'], valid_dq)
+            else:
+                sample_mask = np.ones(flux.shape, dtype=bool)
+            # The timeseries rule additionally rejects all samples of pixels
+            # above the threshold, including samples with accepted DQ values.
+            if pixel_mask is not None:
+                sample_mask &= pixel_mask[None, :, :]
             flux[~sample_mask] = np.nan
             err[~sample_mask] = np.inf
             # Atomic block writes do not publish partial stage filenames.
@@ -2289,7 +2316,8 @@ class Instrument:
         # get wave file definition
         wave_file = self.params['GENERAL.WAVE_FILE']
         # get the wave type
-        wave_type = self.params['GENERAL.WAVE_FILE_TYPE']
+        # the reader is set by the WAVE_FILE product (x1dints -> ext1d)
+        wave_type = constants.wave_file_reader(self.params)
 
         # ---------------------------------------------------------------------
         # Here we assume this is not order dependent
@@ -2305,13 +2333,13 @@ class Instrument:
             source = 'wavefile'
             # deal with base wave type
             if wave_type not in ['ext1d', 'fits', 'hdf5']:
-                emsg = f'WAVE_TYPE must be ext1d, fits or hdf5'
+                emsg = f'WAVE_FILE reader must be ext1d, fits or hdf5'
                 raise exceptions.SossisseConstantException(emsg)
             calibration_path = self.params.rget('PATHS.CALIBPATH', required=True,
                                                 func=func_name)
             wavepath = os.path.join(calibration_path, wave_file)
         else:
-            emsg = ('WAVE_FILE and WAVE_TYPE must be set in the config '
+            emsg = ('WAVE_FILE (and its product) must be set in the config '
                     'file for {0}')
             eargs = [self.name]
             raise exceptions.SossisseConstantException(emsg.format(*eargs))

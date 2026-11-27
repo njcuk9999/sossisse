@@ -8,9 +8,10 @@ Created on 2024-08-13
 @author: cook
 """
 from aperocore.constants import constant_functions
+from aperocore.constants import custom_const_classes
 
 from sossisse.core import base
-from sossisse.core.custom_const import MathMemoryConst, WavelengthFileConst
+from sossisse.core import exceptions
 
 # =============================================================================
 # Define variables
@@ -22,6 +23,11 @@ __authors__ = base.__authors__
 # Constants definition
 Const = constant_functions.Const
 ConstDict = constant_functions.ConstantsDict
+# custom constant classes (shared via aperocore)
+MathMemoryConst = custom_const_classes.MathMemoryConst
+FileObjectConst = custom_const_classes.FileObjectConst
+# SOSSISSE custom constants raise SOSSISSE constant exceptions
+CONST_EXCEPTION = exceptions.SossisseConstantException
 CDict = ConstDict(__NAME__)
 
 
@@ -33,7 +39,9 @@ CDict.title = CDict.yaml_title('SOSSISSE', setup_program='sossisse_setup.py',
 # Notes from adding constant
 # =============================================================================
 # For custom validation, use CDict.addc with const_class set to a Const subclass
-# from sossisse.core.custom_const; the remaining arguments match CDict.add.
+# from aperocore.constants.custom_const_classes (pass
+# exception=CONST_EXCEPTION); the remaining arguments match CDict.add.
+# Input files use FileObjectConst (local, MAST or POGOS server sources).
 #
 # CDICT['KEY'] = Const('KEY', value=None, 
 #                      dtype=DTYPE, dtypeio=DTYPEO,
@@ -157,15 +165,16 @@ cgroup = 'GENERAL'
 CDict.add_group(cgroup, description='Definition of general inputs',
                 source=__NAME__, user=True, active=True)
 # -----------------------------------------------------------------------------
-# Raw files
-fdesc = ('List of files to be processed in form: '
-         '\nFILES:\n - file1\n - file2\n - file3'
-         '\n\nBy default these should be placed in '
-         '{SOSSIOPATH}/projects/{PROJECT_NAME}/sossisse/inputs/'
-         '\n or whatever is set in PATHS.RAWPATH (if defined)')
-CDict.add('FILES', value=None, dtype=list, dtypei=str, not_none=False,
-          source=__NAME__, user=True, active=True, group=cgroup,
-          description=fdesc)
+# Raw files (rateints) - format / sources described by FileObjectConst
+fdesc = ('The science files (normally rateints) to extract. PATHS.RAWPATH '
+         'defaults to {SOSSIOPATH}/projects/{PROJECT_NAME}/sossisse/inputs/. '
+         'When POGOS runs a pre-extraction step (e.g. TSOVORE) first, these '
+         'are replaced by that step\'s outputs and are not downloaded.')
+CDict.addc('FILES', value=None, dtype=list, dtypei=str, not_none=False,
+           source=__NAME__, user=True, active=True, group=cgroup,
+           description=fdesc, const_class=FileObjectConst,
+           exception=CONST_EXCEPTION, path_key='PATHS.RAWPATH',
+           product='rateints')
 # -----------------------------------------------------------------------------
 # The common prefix based on the raw files
 CDict.add('PREFIX', value=None, dtype=str, not_none=False,
@@ -175,13 +184,14 @@ CDict.add('PREFIX', value=None, dtype=str, not_none=False,
 # background file --> leave as None if the is no background available for
 #                     the mode - if empty DO_BACKGROUND is set to False
 #                     regardless of the value
-CDict.add('BKGFILE', value=None, dtype=str,
-          source=__NAME__, user=True, active=True, group=cgroup,
-          description='Background file, leave as None if there is no '
-                      'background available for the mode, '
-                      '\n if empty DO_BACKGROUND is set to False regardless of '
-                      'its value. '
-                      'Must be placed in the "calibration directory" if set.')
+CDict.addc('BKGFILE', value=None, dtype=str,
+           source=__NAME__, user=True, active=True, group=cgroup,
+           description='Background model file. Leave empty if there is no '
+                       'background for this mode (DO_BACKGROUND is then '
+                       'set to False regardless of its value).',
+           const_class=FileObjectConst, exception=CONST_EXCEPTION,
+           path_key='PATHS.CALIBPATH',
+           example='model_background256.fits')
 # -----------------------------------------------------------------------------
 # do background correction - must have BKGFILE defined to do this
 CDict.add('DO_BACKGROUND', value=False, dtype=bool, tex_arg=True,
@@ -191,33 +201,64 @@ CDict.add('DO_BACKGROUND', value=False, dtype=bool, tex_arg=True,
 # -----------------------------------------------------------------------------
 # flat field file --> leave as None if there is no flat field available
 #                     for the mode
-CDict.add('FLATFILE', value=None, dtype=str,
-          source=__NAME__, user=True, active=True, group=cgroup,
-          description='Flat field file, leave as None if there is no '
-                      'flat field available for the mode. '
-                      'Must be placed in the "calibration directory" if set.')
+CDict.addc('FLATFILE', value=None, dtype=str,
+           source=__NAME__, user=True, active=True, group=cgroup,
+           description='Flat field file. Leave empty if there is no flat '
+                       'field for this mode.',
+           const_class=FileObjectConst, exception=CONST_EXCEPTION,
+           path_key='PATHS.CALIBPATH',
+           example='jwst_niriss_flat_0275.fits')
 # -----------------------------------------------------------------------------
 # trace position file
-CDict.add('POS_FILE', value=None, dtype=str,
-          source=__NAME__, user=True, active=True, group=cgroup,
-          description='Trace position file. '
-                      'Must be placed in the "calibration directory" if set.')
+CDict.addc('POS_FILE', value=None, dtype=str,
+           source=__NAME__, user=True, active=True, group=cgroup,
+           description='Trace position file. Leave empty to create a '
+                       'pos_file.fits from the data.',
+           const_class=FileObjectConst, exception=CONST_EXCEPTION,
+           path_key='PATHS.CALIBPATH',
+           example='SOSS_ref_trace_table_SUBSTRIP256.fits')
 # -----------------------------------------------------------------------------
-# wavelength calibration
+# wavelength calibration: the product says which reader is used
+#   x1dints / x1d -> ext1d reader, fits -> fits reader, hdf5 -> hdf5 reader
+WAVE_PRODUCT_READERS = dict(x1dints='ext1d', x1d='ext1d', fits='fits',
+                            hdf5='hdf5')
 CDict.addc('WAVE_FILE', value=None, dtype=str, source=__NAME__, user=True,
-           active=True, group=cgroup, const_class=WavelengthFileConst,
-           description='Wavelength calibration filename, or a list of filenames '
-                       'for multiple detector traces. Relative filenames use '
-                       'PATHS.CALIBPATH. NIRSpec requires a matching solution '
-                       'for every selected detector, identified by DETECTOR '
-                       'metadata or an unambiguous nrs1/nrs2 filename. Other '
-                       'instruments use one filename.')
-# -----------------------------------------------------------------------------
-# Wavelength calibration file type
-CDict.add('WAVE_FILE_TYPE', value=None, dtype=str,
-          options=['ext1d', 'fits', 'hdf5'],
-          source=__NAME__, user=True, active=True, group=cgroup,
-          description='Wavelength calibration file type [ext1d, fits, hdf5]')
+           active=True, group=cgroup, const_class=FileObjectConst,
+           exception=CONST_EXCEPTION, path_key='PATHS.CALIBPATH',
+           allow_list=True, product='x1dints',
+           product_options=list(WAVE_PRODUCT_READERS),
+           description='Wavelength calibration file(s). The product sets '
+                       'how the file is read: x1dints or x1d (JWST '
+                       'extracted 1D products, the default), fits or hdf5 '
+                       '(custom wavelength tables). Single detector '
+                       'modes (e.g. NIRISS SOSS) use one file. NIRSpec '
+                       'needs one file per selected detector: a single '
+                       'file is allowed when only one detector (NRS1 or '
+                       'NRS2) is selected, otherwise give a list with one '
+                       'file per detector. Each file\'s detector is read '
+                       'from its DETECTOR header (or nrs1/nrs2 in the '
+                       'filename); two files for the same detector are an '
+                       'error. For source: mast with an empty filelist use '
+                       'match so only one file per detector is chosen, '
+                       'e.g. match: [seg001] (NRS1 + NRS2) or match: '
+                       '[seg001, nrs1].')
+
+
+def wave_file_reader(params) -> str:
+    """
+    The reader for GENERAL.WAVE_FILE (from its product)
+
+    :param params: ParamDict containing GENERAL.WAVE_FILE
+    :return: str, one of ext1d, fits, hdf5
+    """
+    product = custom_const_classes.get_file_product(
+        params, 'GENERAL.WAVE_FILE', default='x1dints')
+    if product not in WAVE_PRODUCT_READERS:
+        emsg = ('GENERAL.WAVE_FILE product must be one of {0} (got {1})')
+        eargs = [list(WAVE_PRODUCT_READERS), product]
+        raise CONST_EXCEPTION(emsg.format(*eargs))
+    return WAVE_PRODUCT_READERS[product]
+
 
 # -----------------------------------------------------------------------------
 # Use temporary files (False we overwrite the files for a fresh start even
@@ -235,6 +276,7 @@ CDict.add('MAX_INTEGRATIONS', value=1000, dtype=int, minimum=1,
 # Keep the original YAML type until validation (bool is not a float budget).
 CDict.addc('MAX_MATH_MEMORY_GB', value=8.0, dtype=float, source=__NAME__,
            user=True, active=True, group=cgroup, const_class=MathMemoryConst,
+           exception=CONST_EXCEPTION,
            description='DataCube math allocation budget in GiB (1024**3 bytes), '
                        'not gigabits. Includes final output, input tiles and '
                        'conservative reduction/FITS workspace. '
@@ -369,23 +411,33 @@ CDict.add('APPLY_DQ_FLAGS', value=True, dtype=bool, source=__NAME__,
           description='Apply DQ flags')
 
 # -----------------------------------------------------------------------------
+CDict.add('DQ_METHOD', value='both', dtype=str,
+          options=['per integration', 'across timeseries', 'both'],
+          source=__NAME__, user=True, active=True, tex_arg=True, group=cgroup,
+          description='DQ masking method: "per integration" masks only '
+                      'individual samples whose DQ is not in VALID_DQ; '
+                      '"across timeseries" masks every integration of a '
+                      'pixel only when its bad fraction exceeds DQ_THRESHOLD; '
+                      '"both" applies both masks. The timeseries is the '
+                      'active DataCube or jump chunk. Default is "both".')
+# -----------------------------------------------------------------------------
 # Accepted exact DQ values, not bit flags; limits apply to the active jump.
 CDict.add('VALID_DQ', value=[0, 2], dtype=list, dtypei=int, minimum=0,
            source=__NAME__, user=True, active=True, tex_arg=True, group=cgroup,
            description='List of accepted exact DQ values, not bit flags; '
                        'default [0, 2]. Each integration is accepted when '
                        'its DQ equals ANY listed value. Unlisted values '
-                       '(including NaN/inf) mask only that integration, '
-                       'unless the pixel also fails DQ_THRESHOLD.')
+                       '(including NaN/inf) are bad; DQ_METHOD determines '
+                       'how bad samples are masked.')
 CDict.add('DQ_THRESHOLD', value=0.1, dtype=float, minimum=0, maximum=1,
            source=__NAME__, user=True, active=True, tex_arg=True, group=cgroup,
            description='Maximum fraction of integrations per pixel allowed '
                        'to have a DQ value outside VALID_DQ, across the '
                        'active DataCube/jump. 0 allows no bad integrations, '
                        '0.5 allows half, and 1 allows all. Pixels exceeding '
-                       'this fraction are masked in every integration. '
-                       'Equality passes. Default 1 applies only per-integration '
-                       'DQ rejection.')
+                       'this fraction are masked in every integration; '
+                       'equality passes. Used by "across timeseries" and '
+                       '"both", but not "per integration". Default is 0.1.')
 # -----------------------------------------------------------------------------
 # Correct 1/f
 CDict.add('APPLY_1F_CORR', value=True, dtype=bool, source=__NAME__,

@@ -68,7 +68,9 @@ STANDALONE_WORKFLOW = textwrap.dedent("""
                       side_effect=scientific_instrument) as instrument_loader:
         with patch.object(const_funcs.load_functions, 'starting_point',
                           side_effect=lambda params, *values: params):
-            with patch.object(const_funcs.load_functions, 'download_data') as download:
+            # no online (mast / pogos) inputs by default: nothing to ask
+            with patch.object(const_funcs.file_sources,
+                              'ask_download_now') as download:
                 with patch.object(const_funcs.load_functions.drs_text,
                                   'user_input', side_effect=answer_prompt):
                     if entrypoint == 'recipe':
@@ -77,7 +79,7 @@ STANDALONE_WORKFLOW = textwrap.dedent("""
                         instrument = sossisse.get_parameters(
                             __NAME__=run_setup.__NAME__, setup_mode=True,
                             **setup_options)
-                download.assert_called_once()
+                download.assert_not_called()
 
         assert instrument is not None
         params = instrument.params

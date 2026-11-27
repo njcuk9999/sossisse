@@ -67,6 +67,7 @@ def make_dq_case(tmp_path, monkeypatch, limit=2, selection=None):
     instrument.params.set('WLC.INPUTS.APPLY_DQ_FLAGS', True, source='test')
     instrument.params.set('WLC.INPUTS.VALID_DQ', [0, 2],
                           source='test')
+    instrument.params.set('WLC.INPUTS.DQ_METHOD', 'both', source='test')
     instrument.params.set('WLC.INPUTS.DQ_THRESHOLD', 1.0, source='test')
     instrument._jump_slice = selection
     manager = instrument.load_data_with_dq()
@@ -107,6 +108,68 @@ def test_shared_dq_mask_across_segments(tmp_path, monkeypatch, limit):
     np.testing.assert_equal(science, expected_science)
     np.testing.assert_equal(error, expected_error)
     np.testing.assert_equal(quality, original[2])
+
+
+@pytest.mark.parametrize('method', ['per integration', 'across timeseries',
+                                    'both'])
+@pytest.mark.parametrize('limit', [1, 2, 100])
+@pytest.mark.parametrize('selection', [None, (1, 5)])
+def test_dq_methods(tmp_path, monkeypatch, method, limit, selection):
+    case_kwargs = dict(limit=limit, selection=selection)
+    instrument, manager, original = make_dq_case(tmp_path, monkeypatch,
+                                                  **case_kwargs)
+    instrument.params.set('WLC.INPUTS.DQ_METHOD', method, source='test')
+    instrument.params.set('WLC.INPUTS.DQ_THRESHOLD', 0.5, source='test')
+    accepted = np.isin(original[2], [0, 2])
+    mask = np.ones_like(accepted)
+    if method in ('per integration', 'both'):
+        mask &= accepted
+    if method in ('across timeseries', 'both'):
+        mask &= ((~accepted).mean(axis=0) <= 0.5)[None, :, :]
+    instrument.apply_dq(manager)
+    science, error, quality = collect(manager)
+    expected_science, expected_error = original[0].copy(), original[1].copy()
+    expected_science[~mask] = np.nan
+    expected_error[~mask] = np.inf
+    np.testing.assert_equal(science, expected_science)
+    np.testing.assert_equal(error, expected_error)
+    np.testing.assert_equal(quality, original[2])
+
+
+def test_per_integration_ignores_threshold(tmp_path, monkeypatch):
+    instrument, manager, _ = make_dq_case(tmp_path, monkeypatch)
+    instrument.params.set('WLC.INPUTS.DQ_METHOD', 'per integration', source='test')
+    instrument.params.set('WLC.INPUTS.DQ_THRESHOLD', None, source='test')
+    instrument.apply_dq(manager)
+
+
+@pytest.mark.parametrize('method', ['unknown', [], np.array(['both'])])
+def test_invalid_dq_method_before_io(tmp_path, monkeypatch, method):
+    instrument, manager, _ = make_dq_case(tmp_path, monkeypatch)
+    instrument.params.set('WLC.INPUTS.DQ_METHOD', method, source='test')
+    monkeypatch.setattr(manager, 'plan_stage',
+                        lambda *unused: pytest.fail('Invalid setting read'))
+    with pytest.raises(exceptions.SossisseConstantException, match='DQ_METHOD'):
+        instrument.apply_dq(manager)
+
+
+def test_dq_mode_cache_identity(tmp_path, monkeypatch):
+    instrument, manager, _ = make_dq_case(tmp_path, monkeypatch)
+    instrument.params.set('GENERAL.USE_TEMPORARY', True, source='test')
+    paths_by_method = {}
+    for method in ('both', 'across timeseries', 'per integration'):
+        instrument.params.set('WLC.INPUTS.DQ_METHOD', method, source='test')
+        manager = instrument.load_data_with_dq()
+        instrument.apply_dq(manager)
+        paths_by_method[method] = manager.current_infiles.copy()
+    assert len({tuple(paths) for paths in paths_by_method.values()}) == 3
+
+    instrument.params.set('WLC.INPUTS.DQ_THRESHOLD', 0.3, source='test')
+    manager = instrument.load_data_with_dq()
+    monkeypatch.setattr(manager, 'iter_integrations',
+                        lambda: pytest.fail('Unused threshold changed cache'))
+    instrument.apply_dq(manager)
+    assert manager.current_infiles == paths_by_method['per integration']
 
 
 def test_disabled_dq_reads_only_switch(tmp_path, monkeypatch):
@@ -393,8 +456,12 @@ def test_default_dq_configuration():
     assert type(threshold) is constants.Const
     assert threshold.dtype is float
     assert threshold.minimum == 0 and threshold.maximum == 1
-    assert threshold.value == 1.0
+    assert threshold.value == 0.1
     assert threshold.validate() is True
+    method = constants.CDict.get('WLC.INPUTS.DQ_METHOD')
+    assert method.value == 'both'
+    assert method.options == ['per integration', 'across timeseries', 'both']
+    assert method.validate() is True
 
 
 @pytest.mark.parametrize('value', [

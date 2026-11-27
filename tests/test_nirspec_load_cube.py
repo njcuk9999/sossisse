@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
+from aperocore.constants import custom_const_classes
 from aperocore.constants.param_functions import ParamDict
 from sossisse.instruments.jwst_nirspec import JWST_NIRSPEC
 
@@ -193,7 +194,8 @@ def test_force_pixel_grid_uses_slit_cutout(monkeypatch, caplog, detector):
     instrument = JWST_NIRSPEC.__new__(JWST_NIRSPEC)
     instrument.params = ParamDict()
     instrument.params.set('GENERAL.WAVE_FILE', 'wave.fits', source='test')
-    instrument.params.set('GENERAL.WAVE_FILE_TYPE', 'fits', source='test')
+    custom_const_classes.set_file_product(instrument.params,
+                                          'GENERAL.WAVE_FILE', 'fits')
     instrument.params.set('PATHS.CALIBPATH', '.', source='test')
     monkeypatch.setattr(instrument, 'get_wavegrid', lambda: np.arange(4))
     cube = MagicMock()
@@ -243,7 +245,8 @@ def test_force_pixel_grid_cache_is_per_detector_and_wave_solution(
     instrument.params = ParamDict()
     instrument.params.set('GENERAL.WAVE_FILE', 'shared-wave.fits',
                           source='test')
-    instrument.params.set('GENERAL.WAVE_FILE_TYPE', 'fits', source='test')
+    custom_const_classes.set_file_product(instrument.params,
+                                          'GENERAL.WAVE_FILE', 'fits')
     instrument.params.set('PATHS.CALIBPATH', str(tmp_path), source='test')
     monkeypatch.setattr(instrument, 'get_wavegrid', lambda: np.arange(4))
 
@@ -299,7 +302,8 @@ def test_force_pixel_grid_restores_logging_on_error(monkeypatch, disabled_level)
     instrument = JWST_NIRSPEC.__new__(JWST_NIRSPEC)
     instrument.params = ParamDict()
     instrument.params.set('GENERAL.WAVE_FILE', 'wave.fits', source='test')
-    instrument.params.set('GENERAL.WAVE_FILE_TYPE', 'fits', source='test')
+    custom_const_classes.set_file_product(instrument.params,
+                                          'GENERAL.WAVE_FILE', 'fits')
     instrument.params.set('PATHS.CALIBPATH', '.', source='test')
     previous_disable = logging.root.manager.disable
     monkeypatch.setattr(datamodels, 'open', MagicMock(side_effect=ValueError))

@@ -16,6 +16,7 @@ import numpy as np
 from astropy.table import Table
 from astropy.table import vstack
 
+from aperocore import progress
 from aperocore.core import drs_log
 from sossisse.core import base
 from sossisse.core import exceptions
@@ -24,6 +25,7 @@ from sossisse.core import misc
 from sossisse.general.datacube import DataCube
 from sossisse.general.reconstruction import ReconstructionProducts
 from sossisse.general import plots
+from sossisse.general import progress_plan as pplan
 from sossisse.instruments import Instrument
 
 WLOG = drs_log.wlog
@@ -97,27 +99,63 @@ def linear_recon(inst: Instrument) -> Instrument:
     :param inst: Instrument, the instrument object
     :return: Instrument, updated instrument object
     """
-    # Each detector has an independent instrument; the default is inst itself.
-    detectors = inst.get_processing_detectors()
-    # Validate jumps against each detector's frames, not the combined files.
-    # With no jumps, each detector gets one chunk with unchanged filenames.
-    jump_contexts = {key: get_jump_chunks(detector_inst)
-                     for key, detector_inst in detectors.items()}
-    # Keep filenames by detector so only time-adjacent chunks are merged.
-    wlc_files = {key: [] for key in detectors}
-    for detector, detector_inst in detectors.items():
-        chunks, jump_ints = jump_contexts[detector]
-        for chunk in chunks:
+    # gui status pages: this whole step (sossisse.general.progress_plan)
+    with progress.step(pplan.LINEAR_RECON):
+        # Each detector has an independent instrument; the default is inst
+        # itself.
+        detectors = inst.get_processing_detectors()
+        # Keep filenames by detector so only time-adjacent chunks are
+        # merged.
+        wlc_files = {key: [] for key in detectors}
+
+        def _chunk(detector, chunk, jump_ints):
             # Set the integration slice and product names for this run.
+            detector_inst = detectors[detector]
             detector_inst.set_jump_context(chunk['start'], chunk['stop'],
                                            chunk['suffix'], jump_ints)
             # run the linear reconstruction for this detector and chunk
             detector_inst = linear_recon_chunk(detector_inst)
             # push the WLC product filenames into the list for this detector
             wlc_files[detector].append(get_wlc_files(detector_inst))
-        detectors[detector] = detector_inst
-    # Merge jump products within each detector and update the main instrument.
-    return merge_linear_recon(inst, detectors, wlc_files, jump_ints)
+            detectors[detector] = detector_inst
+
+        # run every jump chunk of every detector
+        jump_ints = run_detector_chunks(detectors, _chunk)
+        # Merge jump products within each detector and update the main
+        # instrument.
+        progress.mark(pplan.LR_MERGE)
+        return merge_linear_recon(inst, detectors, wlc_files, jump_ints)
+
+
+def run_detector_chunks(detectors: dict, chunk_func) -> list:
+    """
+    Run a function for every jump chunk of every detector (each detector
+    and chunk is a step of the gui status pages)
+
+    :param detectors: dict, detector key -> detector instrument
+    :param chunk_func: callable(detector key, chunk dict, jump_ints)
+
+    :return: list, the jump integrations (of the last detector)
+    """
+    # Validate jumps against each detector's frames, not the combined files.
+    # With no jumps, each detector gets one chunk with unchanged filenames.
+    jump_contexts = {key: get_jump_chunks(detector_inst)
+                     for key, detector_inst in detectors.items()}
+    jump_ints = []
+    # one status step per detector (announced up front)
+    labels = [pplan.detector_label(key) for key in detectors]
+    with progress.step(pplan.DETECTOR, items=labels):
+        for detector in list(detectors):
+            chunks, jump_ints = jump_contexts[detector]
+            # one status step per jump chunk of this detector
+            clabels = [pplan.chunk_label(chunk['suffix'])
+                       for chunk in chunks]
+            with progress.step(pplan.detector_label(detector)):
+                with progress.step(pplan.JUMP_CHUNK, items=clabels):
+                    for chunk, clabel in zip(chunks, clabels):
+                        with progress.step(clabel):
+                            chunk_func(detector, chunk, jump_ints)
+    return jump_ints
 
 
 
@@ -128,26 +166,34 @@ def spectral_extraction(inst: Instrument) -> Instrument:
     :param inst: Instrument, the instrument object
     :return: Instrument, updated instrument object
     """
-    # Each detector has an independent instrument; the default is inst itself.
-    detectors = inst.get_processing_detectors()
-    # Use the same detector-specific jump slices as linear reconstruction.
-    # With no jumps, each detector gets one chunk with unchanged filenames.
-    jump_contexts = {key: get_jump_chunks(detector_inst)
-                     for key, detector_inst in detectors.items()}
-    # Store results separately so detector wavelength grids are never joined.
-    storages = {key: [] for key in detectors}
-    for detector, detector_inst in detectors.items():
-        chunks, jump_ints = jump_contexts[detector]
-        for chunk in chunks:
-            # Select the matching reconstruction products and frame interval.
+    # gui status pages: this whole step (sossisse.general.progress_plan)
+    with progress.step(pplan.SPECTRAL_EXTRACTION):
+        # Each detector has an independent instrument; the default is inst
+        # itself.
+        detectors = inst.get_processing_detectors()
+        # Store results separately so detector wavelength grids are never
+        # joined.
+        storages = {key: [] for key in detectors}
+
+        def _chunk(detector, chunk, jump_ints):
+            # Select the matching reconstruction products and frame
+            # interval.
+            detector_inst = detectors[detector]
             detector_inst.set_jump_context(chunk['start'], chunk['stop'],
                                            chunk['suffix'], jump_ints)
             # Run the spectral extraction for this detector and chunk.
             chunk_storage = spectral_extraction_chunk(detector_inst)
             # Store the per-chunk results for later merging.
             storages[detector].append(chunk_storage)
-    # Merge time chunks within each detector, then publish the final products.
-    return merge_spectral_extraction(inst, detectors, storages, jump_ints)
+
+        # Use the same detector-specific jump slices as linear
+        # reconstruction.
+        jump_ints = run_detector_chunks(detectors, _chunk)
+        # Merge time chunks within each detector, then publish the final
+        # products.
+        progress.mark(pplan.SE_MERGE)
+        return merge_spectral_extraction(inst, detectors, storages,
+                                         jump_ints)
 
 
 
@@ -170,26 +216,36 @@ def linear_recon_chunk(inst: Instrument) -> Instrument:
     # =========================================================================
     # Load the image, error and data quality images
     # =========================================================================
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_LOAD)
     datacube = inst.load_data_with_dq()
 
     # =========================================================================
     # Apply the flat field
     # =========================================================================
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_FLAT)
     datacube = inst.apply_flat_field(datacube)
 
     # =========================================================================
     # Keep only certain Data Quality flags
     # =========================================================================
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_DQ)
     datacube = inst.apply_dq(datacube)
 
     # =========================================================================
     # remove the background
     # =========================================================================
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_BACKGROUND)
     datacube = inst.remove_background(datacube)
 
     # =========================================================================
     # low pass the data
     # =========================================================================
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_LOWPASS)
     datacube = inst.low_pass_filter(datacube)
 
     # =========================================================================
@@ -197,22 +253,30 @@ def linear_recon_chunk(inst: Instrument) -> Instrument:
     # =========================================================================
     # for each slice of the cube, isolated bad pixels are interpolated with the
     # value of their 4 neighbours.
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_BADPIX)
     datacube = inst.patch_isolated_bads(datacube)
 
     # =========================================================================
     # remove cosmic rays with a sigma cut
     # =========================================================================
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_COSMICS)
     datacube = inst.remove_cosmic_rays(datacube)
 
     # =========================================================================
     # get the trace map
     # =========================================================================
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_TRACE)
     trace_mask = inst.get_trace_mask(cube=datacube, no_plot=False,
                                      plot_frames=[0, -1])
 
     # =========================================================================
     # Create the median stack
     # =========================================================================
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_MEDIAN)
     datacube, med, amps = inst.create_median_stack(datacube)
     # The legacy list annotation cannot express the three concrete outputs.
     datacube = cast(DataCube, datacube)
@@ -224,11 +288,15 @@ def linear_recon_chunk(inst: Instrument) -> Instrument:
     # =========================================================================
     # if you want to subtract a higher order polynomial to the 1/f noise, change
     # the value of fit_order
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_ONEF)
     datacube = inst.clean_residual_1f(datacube, med, amps, trace_mask)
 
     # =========================================================================
     # recenter the trace position
     # =========================================================================
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_RECENTER)
     trace_mask = inst.recenter_trace_position(trace_mask, med)
 
     # =========================================================================
@@ -236,6 +304,8 @@ def linear_recon_chunk(inst: Instrument) -> Instrument:
     # =========================================================================
     # construct the principal component model from the out of transit domain
     # using pca (we deal with not fitting the PCA inside)
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_PCA)
     pcas = inst.fit_pca(datacube, med, trace_mask)
 
     # =========================================================================
@@ -249,6 +319,8 @@ def linear_recon_chunk(inst: Instrument) -> Instrument:
     # =========================================================================
     # Step 1: get the parameters to fit
     # =========================================================================
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_FIT)
     dx, dy, rotxy, ddy, med_clean = inst.get_fit_params(med)
     # -------------------------------------------------------------------------
     # set up the mask for trace position
@@ -285,6 +357,8 @@ def linear_recon_chunk(inst: Instrument) -> Instrument:
     # Linear recon analysis
     # =========================================================================
     # Add integration times to the table
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_ANALYSIS)
     ltable = inst.add_integration_times(ltable)
     # -------------------------------------------------------------------------
     # normalize the trace but a normalization factor
@@ -318,12 +392,16 @@ def linear_recon_chunk(inst: Instrument) -> Instrument:
     # =========================================================================
     # write files
     # =========================================================================
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_WRITE)
     inst.save_input_residuals(lproducts)
     inst.save_wlc_results(lproducts, ltable)
 
     # =========================================================================
     # Plots and Summary HTML
     # =========================================================================
+    # gui status pages: start of this section
+    progress.mark(pplan.LR_PLOTS)
     # plot the stability plot
     plots.plot_stability(inst, ltable)
     # -------------------------------------------------------------------------
@@ -353,6 +431,8 @@ def spectral_extraction_chunk(inst: Instrument) -> dict:
     print(misc.art('Spectral timeseries ' + objname, 'blue', 'CYAN',
                    message=_processing_splash_message(inst)))
     # -------------------------------------------------------------------------
+    # gui status pages: start of this section
+    progress.mark(pplan.SE_SETUP)
     # load temporary filenames (should be run before science starts)
     inst.define_filenames()
     products, ltable = inst.load_wlc_results()
@@ -365,20 +445,30 @@ def spectral_extraction_chunk(inst: Instrument) -> dict:
     # Processing trace loop
     # =========================================================================
     # loop around traces (orders or detectors) and process each one
+    # gui status pages: one step per trace (closed by the enclosing step
+    #   if anything fails)
+    progress.start(pplan.TRACE, items=[str(trace) for trace in traces])
     for trace in traces:
+        progress.start(str(trace))
         # print progress
         if len(traces) is not None:
             WLOG(inst.params, 'info', 'Processing trace {0}'.format(trace), colour='magenta')
         # ---------------------------------------------------------------------
         # load data for this trace
+        # gui status pages: start of this section
+        progress.mark(pplan.SE_LOAD)
         indata = inst.load_input_spec_data(trace, products=products)
         med, med_clean, posmax, throughput, wavegrid = indata
         # ---------------------------------------------------------------------
         # create the SED
+        # gui status pages: start of this section
+        progress.mark(pplan.SE_SED)
         sed_args = [med, products.shape, wavegrid, posmax, throughput,
                     med_clean, trace]
         sp_sed = inst.create_sed(*sed_args)
         # Only extracted (integration, wavelength) arrays survive block reads.
+        # gui status pages: start of this section
+        progress.mark(pplan.SE_SPECTRA)
         spec = np.full((len(products), products.shape[2]), np.nan)
         spec_err = np.full_like(spec, np.nan)
         for integration, arrays in products.iter_integrations():
@@ -400,6 +490,8 @@ def spectral_extraction_chunk(inst: Instrument) -> dict:
         spec2 = spec + amp_image
         # ---------------------------------------------------------------------
         # plot the spec2 data
+        # gui status pages: start of this section
+        progress.mark(pplan.SE_PLOTS)
         plots.plot_spectral_timeseries(inst, spec2, trace)
         # ---------------------------------------------------------------------
         # # remove the out-of-transit trend on the photometric time series
@@ -419,11 +511,17 @@ def spectral_extraction_chunk(inst: Instrument) -> dict:
         #                                                      spec_err_in)
         # ---------------------------------------------------------------------
         # push into storage for outside loop
+        # gui status pages: start of this section
+        progress.mark(pplan.SE_WRITE)
         storage_args = [storage, trace, wavegrid, sp_sed, throughput, spec,
                 spec_err, ltable, spec2]
         storage = trace_storage(*storage_args)
         # ---------------------------------------------------------------------
         inst.save_spe_results(storage[trace], trace)
+        # gui status pages: this trace is done
+        progress.end()
+    # gui status pages: every trace is done
+    progress.end()
     # return storage for final output generation or merging
     return storage
 
