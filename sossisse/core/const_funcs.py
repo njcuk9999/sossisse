@@ -214,7 +214,8 @@ def get_parameters(no_yaml: bool = False,
             dout = file_sources.ask_download_now(params, summary)
             download_now, demolocal, demosymlink = dout
             if download_now:
-                rkwargs = dict(demolocal=demolocal, demosymlink=demosymlink)
+                rkwargs = dict(demolocal=demolocal, demosymlink=demosymlink,
+                               download_dir=download_directory(params))
                 file_sources.resolve_files(params, **rkwargs)
     # -------------------------------------------------------------------------
     # copy pos file to TEMP path
@@ -278,6 +279,21 @@ def get_parameters(no_yaml: bool = False,
     instrument = load_instrument(params)
     # return the parameters
     return instrument
+
+
+def download_directory(params: ParamDict) -> str:
+    """
+    The shared download cache (same as POGOS: {SOSSIOPATH}/downloads)
+
+    Online input files are stored there once and symlinked into the run
+    directories.
+
+    :param params: ParamDict, the parameter dictionary of constants
+
+    :return: str, the download cache directory
+    """
+    sossisse_path = params.rget('INPUTS.SOSSIOPATH', required=True)
+    return os.path.join(os.path.abspath(str(sossisse_path)), 'downloads')
 
 
 def run_time_params(params: ParamDict, only_create: bool = False
@@ -375,7 +391,8 @@ def run_time_params(params: ParamDict, only_create: bool = False
     #   standalone (POGOS downloads them before calling SOSSISSE)
     # -------------------------------------------------------------------------
     if not only_create and params['__SOURCE__'] == 'SOSSISSE':
-        rkwargs = dict(yaml_file=inputs['PARAM_FILE'])
+        rkwargs = dict(yaml_file=inputs['PARAM_FILE'],
+                       download_dir=download_directory(params))
         file_sources.resolve_files(params, **rkwargs)
     # -------------------------------------------------------------------------
     # load the raw files
