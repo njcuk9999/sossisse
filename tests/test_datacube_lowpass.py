@@ -81,7 +81,8 @@ def test_lowpass_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         assert instrument.low_pass_filter(manager) is manager
     assert not set(parents).intersection(manager.current_infiles)
     for filename in manager.current_infiles:
-        assert '_background_' in filename and '_lowpass_' in filename
+        # Only the current stage appears; earlier stages live in the hash.
+        assert '_lowpass_' in filename and '_background_' not in filename
     actual, actual_error, actual_quality = collect(manager)
     np.testing.assert_allclose(actual, expected)
     np.testing.assert_equal(actual_error, error)

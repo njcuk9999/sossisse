@@ -303,9 +303,12 @@ class DataCube:
             header['STAGE'] = stage
             header['PARENT'] = header['PRODUCT']
             header['PRODUCT'] = _fingerprint([identity, header['PARENT']])
-            # Keep the instrument's detector/jump context in the filename.
+            # Name = block base (detector/jump/segment/integration range) +
+            #   this stage only; the stage hash already chains all parents,
+            #   so earlier stages must not accumulate in the filename.
             source = Path(product.filename)
-            name = f'{source.stem}_{stage}_{identity[:16]}.fits'
+            base = header.get('PRODBASE', source.stem)
+            name = f'{base}_{stage}_{identity[:_NAME_HASH_LEN]}.fits'
             filename = str(source.with_name(name))
             products.append(_Product(filename, product.shape, header))
         return products
@@ -695,6 +698,11 @@ class _Product:
 # =============================================================================
 # Define functions
 # =============================================================================
+# Filename hash length: names only need to be distinct between settings;
+#   full provenance is validated through the PRODUCT header on reuse.
+_NAME_HASH_LEN = 8
+
+
 def _selection(selection: tuple[int | np.integer[Any], int | np.integer[Any]]
                | list[int | np.integer[Any]] | None,
                total: int) -> tuple[int, int]:
@@ -781,9 +789,12 @@ def _initial_product(record: _RawFile, start: int, stop: int, offset: int,
                              conversion_signature, __version__])
     # The prefix already carries instrument-defined detector/jump suffixes.
     prefix = Path(product_prefix)
-    name = (f'{prefix.stem}_seg{record.start:06d}-{record.end:06d}'
-            f'_int{start:06d}-{stop:06d}_{identity[:16]}.fits')
+    base = (f'{prefix.stem}_seg{record.start:06d}-{record.end:06d}'
+            f'_int{start:06d}-{stop:06d}')
+    name = f'{base}_{identity[:_NAME_HASH_LEN]}.fits'
     header = fits.Header()
+    # Later stages reuse this block base rather than the parent filename.
+    header['PRODBASE'] = base
     # Raw inclusive IDs and binned half-open indices are both explicit.
     header['DCVER'] = 1
     header['STAGE'] = 'initial'
