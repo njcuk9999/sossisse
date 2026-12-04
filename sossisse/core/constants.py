@@ -227,21 +227,16 @@ CDict.addc('WAVE_FILE', value=None, dtype=str, source=__NAME__, user=True,
            exception=CONST_EXCEPTION, path_key='PATHS.CALIBPATH',
            allow_list=True, product='x1dints',
            product_options=list(WAVE_PRODUCT_READERS),
-           description='Wavelength calibration file(s). The product sets '
-                       'how the file is read: x1dints or x1d (JWST '
-                       'extracted 1D products, the default), fits or hdf5 '
-                       '(custom wavelength tables). Single detector '
-                       'modes (e.g. NIRISS SOSS) use one file. NIRSpec '
-                       'needs one file per selected detector: a single '
-                       'file is allowed when only one detector (NRS1 or '
-                       'NRS2) is selected, otherwise give a list with one '
-                       'file per detector. Each file\'s detector is read '
-                       'from its DETECTOR header (or nrs1/nrs2 in the '
-                       'filename); two files for the same detector are an '
-                       'error. For source: mast with an empty filelist use '
-                       'match so only one file per detector is chosen, '
-                       'e.g. match: [seg001] (NRS1 + NRS2) or match: '
-                       '[seg001, nrs1].')
+           description='Wavelength calibration file(s), with product-specific '
+                       'reader selection.',
+           long_description=('The product selects the reader: x1dints or x1d '
+                             'for JWST extracted products, or fits/hdf5 for '
+                             'custom wavelength tables. Single-detector modes '
+                             'use one file. NIRSpec requires one file per '
+                             'selected detector; detect NRS1/NRS2 from the '
+                             'DETECTOR header or filename. For MAST inputs '
+                             'with an empty filelist, use match filters such '
+                             'as [seg001] or [seg001, nrs1].'))
 
 
 def wave_file_reader(params) -> str:
@@ -277,17 +272,18 @@ CDict.add('MAX_INTEGRATIONS', value=1000, dtype=int, minimum=1,
 CDict.addc('MAX_MATH_MEMORY_GB', value=8.0, dtype=float, source=__NAME__,
            user=True, active=True, group=cgroup, const_class=MathMemoryConst,
            exception=CONST_EXCEPTION,
-           description='DataCube math allocation budget in GiB (1024**3 bytes), '
-                       'not gigabits. Includes final output, input tiles and '
-                       'conservative reduction/FITS workspace. '
-                       'Not a hard process RSS cap. Exact reductions raise '
-                       'MemoryError if one complete reduced domain plus output '
-                       'cannot fit. Positive finite real number; default 8.0 GiB.')
+           description='DataCube math memory budget in GiB; not a hard '
+                       'process RSS limit.',
+           long_description=('Positive finite memory budget in GiB (1024**3 '
+                             'bytes), not gigabits. It includes final output, '
+                             'input tiles, and conservative reduction/FITS '
+                             'workspace. Exact reductions raise MemoryError '
+                             'when one complete reduced domain cannot fit.'))
 # -----------------------------------------------------------------------------
 # Save results at the end
 CDict.add('SAVE_RESULTS', value=True, dtype=bool,
           source=__NAME__, user=True, active=True, group=cgroup,
-          description='Save results at the end')
+          description='Write SOSSISSE products to disk after extraction.')
 # -----------------------------------------------------------------------------
 # Define which orders to use e.g.
 # - 1
@@ -295,13 +291,13 @@ CDict.add('SAVE_RESULTS', value=True, dtype=bool,
 CDict.add('TRACES', value=None, dtype=list,
           source=__NAME__, user=True, active=True, group=cgroup,
           tex_arg=True,
-          description='Selected traces, for example [1], [2], or [1, 2]. '
-                      'For NIRISS SOSS these are diffraction orders; for '
-                      'NIRSpec these are detectors: 1=NRS1, 2=NRS2. '
-                      'NIRSpec None selects the supplied detectors; '
-                      'requesting '
-                      'a missing detector is an error. For other instruments '
-                      'None uses the single unnumbered trace.')
+          description='Trace identifiers to extract, such as [1] or [1, 2].',
+          long_description=('For NIRISS SOSS these are diffraction orders; '
+                            'for NIRSpec they are detectors, where 1=NRS1 and '
+                            '2=NRS2. NIRSpec None selects the supplied '
+                            'detectors. Other instruments use None for the '
+                            'single unnumbered trace. Missing requested '
+                            'detectors are errors.'))
 
 # -----------------------------------------------------------------------------
 # wavelength domain for the white light curve
@@ -350,7 +346,7 @@ CDict.add('TEMP_PATH', value=None, dtype=str,
 # the plot path
 CDict.add('PLOT_PATH', value=None, dtype=str,
           source=__NAME__, active=False, user=False, group=cgroup,
-          description='The plot path')
+          description='Directory where SOSSISSE writes diagnostic plots.')
 # -----------------------------------------------------------------------------
 # other data is stored in this path
 CDict.add('OTHER_PATH', value=None, dtype=str,
@@ -386,7 +382,7 @@ CDict.add('SHOW', value=False, dtype=bool,
 # output(s) type of figure
 CDict.add('FIGURE_TYPES', value=['png', 'pdf'], dtype=list, dtypei=str,
           source=__NAME__, user=True, active=True, group=cgroup,
-          description='output(s) type of figure')
+          description='File formats written for SOSSISSE figures, such as png and pdf.')
 
 # =============================================================================
 # Definition for white light curve
@@ -408,18 +404,19 @@ CDict.add_group(cgroup,
 # Apply DQ flags
 CDict.add('APPLY_DQ_FLAGS', value=True, dtype=bool, source=__NAME__,
           user=True, active=True, group=cgroup, tex_arg = True,
-          description='Apply DQ flags')
+          description='Mask samples using the configured data-quality flags.')
 
 # -----------------------------------------------------------------------------
 CDict.add('DQ_METHOD', value='both', dtype=str,
           options=['per integration', 'across timeseries', 'both'],
           source=__NAME__, user=True, active=True, tex_arg=True, group=cgroup,
-          description='DQ masking method: "per integration" masks only '
-                      'individual samples whose DQ is not in VALID_DQ; '
-                      '"across timeseries" masks every integration of a '
-                      'pixel only when its bad fraction exceeds DQ_THRESHOLD; '
-                      '"both" applies both masks. The timeseries is the '
-                      'active DataCube or jump chunk. Default is "both".')
+          description='DQ masking mode: per integration, across timeseries, '
+                      'or both.',
+          long_description=('"per integration" masks individual samples not '
+                            'in VALID_DQ. "across timeseries" masks a pixel '
+                            'in every integration when its bad fraction '
+                            'exceeds DQ_THRESHOLD. "both" applies both '
+                            'rules to the active DataCube or jump chunk.'))
 # -----------------------------------------------------------------------------
 # Accepted exact DQ values, not bit flags; limits apply to the active jump.
 CDict.add('VALID_DQ', value=[0, 2], dtype=list, dtypei=int, minimum=0,
@@ -431,18 +428,19 @@ CDict.add('VALID_DQ', value=[0, 2], dtype=list, dtypei=int, minimum=0,
                        'how bad samples are masked.')
 CDict.add('DQ_THRESHOLD', value=0.1, dtype=float, minimum=0, maximum=1,
            source=__NAME__, user=True, active=True, tex_arg=True, group=cgroup,
-           description='Maximum fraction of integrations per pixel allowed '
-                       'to have a DQ value outside VALID_DQ, across the '
-                       'active DataCube/jump. 0 allows no bad integrations, '
-                       '0.5 allows half, and 1 allows all. Pixels exceeding '
-                       'this fraction are masked in every integration; '
-                       'equality passes. Used by "across timeseries" and '
-                       '"both", but not "per integration". Default is 0.1.')
+           description='Maximum bad-integration fraction allowed before a '
+                       'pixel is masked across the timeseries.',
+           long_description=('DQ_THRESHOLD is the fraction of integrations '
+                             'with values outside VALID_DQ. Pixels exceeding '
+                             'it are masked in every integration; equality '
+                             'passes. The value applies to "across timeseries" '
+                             'and "both"; 0 rejects any bad integration and '
+                             '1 permits the entire timeseries.'))
 # -----------------------------------------------------------------------------
 # Correct 1/f
 CDict.add('APPLY_1F_CORR', value=True, dtype=bool, source=__NAME__,
           user=True, active=True, group=cgroup, tex_arg = True,
-          description='Apply 1/f correction')
+          description='Apply the configured 1/f detector-noise correction.')
 
 # -----------------------------------------------------------------------------
 # Integrations used to construct a model PSF.
@@ -464,27 +462,14 @@ CDict.add('APPLY_1F_CORR', value=True, dtype=bool, source=__NAME__,
 CDict.add('BASELINE_INTS', value=None, dtype=list, dtypei=list,
           source=__NAME__, user=True, active=True, not_none=False,
           group=cgroup, tex_arg = True,
-          description='Integrations used to construct a model PSF. ' 
-                       'This should be a list of [start, end] lists. '
-                      '\nThese should be out-of-transit (if any) and '
-                      'without flares. '
-                      '\nIf you observed constantly a variable '
-                      'object (brown dwarf, phase curve), you should enter the '
-                      'first to last as frame IDs, except significant flares. '
-                      'Note that on a first pass of data reduction, you may '
-                      'not know the optimal parameters. '
-                      '\nYou can enter a guess '
-                      'and fine-tune in a second step. As a starting point, '
-                      'BASELINE_INTS can be [0, NINTS-1] where NINTS can be '
-                      'found in your fits header. '
-                      '\nNote the 1st frame is zero '
-                      '(pythonic numbering). '
-                      '\nNote that leaving this blank sets '
-                      'the baseline from 0 to NINTS-1.'
-                      '\n    E.g. '
-                      '\n         BASELINE_INTS:'
-                      '\n            - [0, 89]'
-                      '\n           - [111, 230]')
+          description='Zero-based integration ranges used to construct the '
+                      'model PSF, as [[start, end], ...].',
+          long_description=('Choose quiet, preferably out-of-transit ranges '
+                            'without flares. For continuously variable '
+                            'objects, use the full range except significant '
+                            'flares. A first pass may use [0, NINTS-1], then '
+                            'be refined. None uses the full timeseries. '
+                            'Example: [[0, 89], [111, 230]].'))
 # -----------------------------------------------------------------------------
 # Integrations flagged as a jump in the data.
 CDict.add('JUMP_INTS', value=None, dtype=list, dtypei=int,
@@ -584,7 +569,7 @@ CDict.add('FIT_DDY', value=True, dtype=bool, tex_arg = True,
 # fit with a PCA
 CDict.add('FIT_PCA', value=False, dtype=bool, tex_arg = True,
           source=__NAME__, user=True, active=True, group=cgroup,
-          description='fit with a PCA')
+          description='Include principal-component terms in the linear model.')
 # -----------------------------------------------------------------------------
 # Number of PCA components to use
 #  Formally n_pca
