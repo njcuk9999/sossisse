@@ -53,4 +53,7 @@ packages = ["sossisse", "sossisse.core", "sossisse.general",
 include-package-data = true
 
 [tool.setuptools.package-data]
-"sossisse" = ["info.yaml"]
+sossisse = ["**/*"]
+
+[tool.setuptools.exclude-package-data]
+sossisse = ["**/*.pyc", "**/*.pyo", "**/*.bak", "**/*.new"]
