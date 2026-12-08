@@ -2147,20 +2147,7 @@ class Instrument:
         # ---------------------------------------------------------------------
         # deal with wavelength domain cut down
         if self.params['GENERAL.WLC_DOMAIN'] is not None:
-            # get the low and high values
-            wavelow, wavehigh = self.params['GENERAL.WLC_DOMAIN']
-            # print that we are cutting
-            if log:
-                msg = 'We cut the domain of the WLC to {0:.2f} - {1:.2f} um'
-                margs = [wavelow, wavehigh]
-                WLOG(self.params, 'info', msg.format(*margs))
-            # get the wavegrid
-            wavegrid = self.get_wavegrid()
-            # mask the trace map
-            trace_mask[:, wavegrid < wavelow] = False
-            trace_mask[:, wavegrid > wavehigh] = False
-            # mask any nan values in the wavegrid
-            trace_mask[:, ~np.isfinite(wavegrid)] = False
+            trace_mask = self.apply_wavelength_domain(trace_mask)
         # ---------------------------------------------------------------------
         # plot the trace mask
         if not no_plot:
@@ -2193,6 +2180,30 @@ class Instrument:
             plots.plot_trace_mask(self, trace_mask, images, labels)
         # ---------------------------------------------------------------------
         # return the trace_mask
+        return trace_mask
+
+    def apply_wavelength_domain(self, trace_mask: np.ndarray,
+                                log: bool = True) -> np.ndarray:
+        """
+        Apply the wavelength domain cut down to the trace mask
+        :param trace_mask:
+        :return:
+        """
+        # get the low and high values
+        wavelow, wavehigh = self.params['GENERAL.WLC_DOMAIN']
+        # print that we are cutting
+        if log:
+            msg = 'We cut the domain of the WLC to {0:.2f} - {1:.2f} um'
+            margs = [wavelow, wavehigh]
+            WLOG(self.params, 'info', msg.format(*margs))
+        # get the wavegrid
+        wavegrid = self.get_wavegrid()
+        # mask the trace map
+        trace_mask[:, wavegrid < wavelow] = False
+        trace_mask[:, wavegrid > wavehigh] = False
+        # mask any nan values in the wavegrid
+        trace_mask[:, ~np.isfinite(wavegrid)] = False
+
         return trace_mask
 
     def get_trace_pos(self, map2d: bool = False,

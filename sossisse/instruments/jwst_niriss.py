@@ -134,16 +134,40 @@ class JWST_NIRISS_SOSS(JWST_NIRISS):
         """
         # med and cube are not used here
         _ = med, cube
-        # only get order 1 if the a wavelength domain is set
-        if self.params['GENERAL.WLC_DOMAIN'] is not None:
-            # get the trace positions from the white light curve
-            trace_mask, _ = self.get_trace_pos(map2d=True, order_num=1)
-        else:
-            trace_mask1, _ = self.get_trace_pos(map2d=True, order_num=1)
-            trace_mask2, _ = self.get_trace_pos(map2d=True, order_num=2)
-            # combine the two trace maps
-            trace_mask = trace_mask1 | trace_mask2
+        # get the trace positions from the white light curve
+        trace_mask1, _ = self.get_trace_pos(map2d=True, order_num=1)
+        trace_mask2, _ = self.get_trace_pos(map2d=True, order_num=2)
+        # combine the two trace maps
+        trace_mask = trace_mask1 | trace_mask2
         # return the trace positions
+        return trace_mask
+
+    def apply_wavelength_domain(self, trace_mask: np.ndarray,
+                                log: bool = True) -> np.ndarray:
+        """
+        Apply the wavelength domain cut down to the trace mask
+        :param trace_mask:
+        :return:
+        """
+        # don't do this if the domain is None
+        if self.params['GENERAL.WLC_DOMAIN'] is None:
+            return trace_mask
+        # get the low and high values
+        wavelow, wavehigh = self.params['GENERAL.WLC_DOMAIN']
+        # print that we are cutting
+        if log:
+            msg = 'We cut the domain of the WLC to {0:.2f} - {1:.2f} um'
+            margs = [wavelow, wavehigh]
+            WLOG(self.params, 'info', msg.format(*margs))
+        # get the wavegrid
+        for order_num in [1, 2]:
+            _wavegrid = self.get_wavegrid(order_num=order_num)
+            # mask the trace map
+            trace_mask[:, _wavegrid < wavelow] = False
+            trace_mask[:, _wavegrid > wavehigh] = False
+            # mask any nan values in the wavegrid
+            trace_mask[:, ~np.isfinite(_wavegrid)] = False
+        # return the trace mask
         return trace_mask
 
     def get_wavegrid(self, order_num: Union[int, None] = None,
