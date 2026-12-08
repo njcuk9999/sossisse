@@ -16,18 +16,12 @@ from typing import List, Optional, Tuple, Union
 import numpy as np
 from astropy.io import fits
 from scipy.interpolate import InterpolatedUnivariateSpline as ius
-from scipy.ndimage import binary_dilation
-from skimage import measure
-from tqdm import tqdm
-
-from aperocore import math as mp
+from astropy.table import Table
 
 from sossisse.core import base
 from sossisse.core import io
-from sossisse.core import misc
 from sossisse.core import exceptions
 from sossisse.instruments import default
-from sossisse.general import plots
 from sossisse.general.datacube import DataCube
 
 # Just to suppress the deprecation warnings from pastasoss
@@ -134,13 +128,59 @@ class JWST_NIRISS_SOSS(JWST_NIRISS):
         """
         # med and cube are not used here
         _ = med, cube
+        # get pos file name even if not set
+        pos_file = self.params.get('GENERAL.POS_FILE')
+        # deal with no trace pos file for prism
+        if pos_file is None or not os.path.exists(pos_file):
+            self.make_trace_map(med=med, cube=cube, log=log)
+        # ---------------------------------------------------------------------
         # get the trace positions from the white light curve
         trace_mask1, _ = self.get_trace_pos(map2d=True, order_num=1)
         trace_mask2, _ = self.get_trace_pos(map2d=True, order_num=2)
         # combine the two trace maps
         trace_mask = trace_mask1 | trace_mask2
+        # ---------------------------------------------------------------------
         # return the trace positions
         return trace_mask
+
+    def make_trace_map(self, med: Optional[np.ndarray] = None,
+                       cube: Optional[DataCube] = None, log: bool = True):
+        """
+        Make a trace map from the median image or cube and write to POS_FILE
+
+        Placeholder - for now if trace map doesn't exist or is None we
+        have an error
+
+        Loic will provide a function to generate the trace map from the
+        median image or cube
+
+        :param med:
+        :param cube:
+        :param log:
+        :return:
+        """
+        # currently not used
+        _ = med, cube, log
+        # set fucntion name
+        func_name = f'{__NAME__}.{self.name}.make_trace_map()'
+        # get required parameters from params
+        gen_params = self.params.get('GENERAL')
+        # TODO: Placeholder replace with Loic's functionality
+        if not os.path.exists(gen_params['POS_FILE']):
+            emsg = ('The trace position file {0} does not exist. '
+                    'Please check the config file and set POS_FILE.'
+                    'Function = {1}')
+            eargs = [gen_params['POS_FILE'], func_name]
+            raise exceptions.SossisseConstantException(emsg.format(*eargs))
+
+        # This is what needs to be written
+        tracetable = Table()
+        tracetable['X'] = []
+        tracetable['Y'] = []
+        tracetable['WAVELENGTH'] = []
+        tracetable['THROUGHPUT'] = []
+        # write trace file
+        tracetable.write(gen_params['POS_FILE'], overwrite=True)
 
     def apply_wavelength_domain(self, trace_mask: np.ndarray,
                                 log: bool = True) -> np.ndarray:

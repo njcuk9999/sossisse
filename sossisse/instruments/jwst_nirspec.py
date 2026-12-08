@@ -424,75 +424,89 @@ class JWST_NIRSPEC(default.Instrument):
                                    cube is supplied
         :raises MemoryError: if the exact median exceeds the math budget
         """
-        # set function name
-        func_name = f'{__NAME__}.{self.name}.get_trace_positions()'
-
-        gen_params = self.params.get('GENERAL')
-        wlc_gen_params = self.params.get('WLC.GENERAL')
+        # get pos file name even if not set
+        pos_file = self.params.get('GENERAL.POS_FILE')
         # deal with no trace pos file for prism
-        if not os.path.exists(gen_params['POS_FILE']):
-            xoffset = wlc_gen_params.rget('X_TRACE_OFFSET', required=True,
-                                          func=func_name)
-            yoffset = wlc_gen_params.rget('Y_TRACE_OFFSET', required=True,
-                                          func=func_name)
-            # log that we don't have a POS_FILE and are creating one
-            if log:
-                msg = 'No POS_FILE defined for mode={0} - creating trace map'
-                margs = [self.name]
-                WLOG(self.params, 'warning', msg.format(*margs))
-            # get the wave grid from the parameters
-            xpix, wavegrid = self.get_wavegrid(return_xpix=True)
-            # -----------------------------------------------------------------
-            # deal with having a median supplied (and no temp clean nan)
-            if med is not None:
-                med = np.array(med)
-            # deal with having a cube supplied (and no temp clean nan)
-            elif cube is not None:
-                # Exact per-pixel median of all integrations in tiles.
-                med = cube.nanmedian('FLUX', axis=0)
-            # else raise exception
-            else:
-                emsg = 'No med/cube provided'
-                emsg += '\n function {0} must set med or cube'
-                eargs = [func_name]
-                raise exceptions.SossisseException(emsg.format(*eargs))
-            # -----------------------------------------------------------------
-            # get the indices of the median image
-            pixy, pixx = np.indices(med.shape)
-            # calculate the sum and running sum of the median image
-            s1 = np.nansum(pixy * med, axis=0)
-            s2 = np.nansum(med, axis=0)
-            # get the indices along the x direction
-            index = np.arange(med.shape[1])
-            # make a mask for values which will be considered as part of
-            #    the trace
-            is_flux = s2 > np.nanpercentile(s2, 95) / 5
-            # fit the indices robustly (with a quadratic
-            trace_fit_args = [index[is_flux], s1[is_flux] / s2[is_flux]]
-            trace_fit_kwargs = dict(degree=2, nsigcut=4)
-            trace_fit = mp.robust_polyfit(*trace_fit_args, **trace_fit_kwargs)
-            tfit, tmask = trace_fit
-            # push this into a trace map table
-            tracetable = Table()
-            tracetable['X'] = index
-            tracetable['Y'] = np.polyval(tfit + yoffset, index + xoffset)
-            tracetable['WAVELENGTH'] = np.full(len(index), np.nan)
-            # push in the wave sol
-            valid_wave = np.array(xpix, dtype=int)
-            tracetable['WAVELENGTH'][valid_wave] = wavegrid[valid_wave]
-            # print that we are writing pos file
-            if log:
-                msg = 'Writing POS_FILE={0}'
-                margs = [gen_params['POS_FILE']]
-                WLOG(self.params, 'info', msg.format(*margs))
-            # write trace file
-            tracetable.write(gen_params['POS_FILE'], overwrite=True)
+        if pos_file is None or not os.path.exists(pos_file):
+            self.make_trace_map(med=med, cube=cube, log=log)
         # ---------------------------------------------------------------------
         # get the trace positions from the white light curve
         trace_mask, _ = self.get_trace_pos(map2d=True, order_num=1)
+        # ---------------------------------------------------------------------
         # return the trace positions
         return trace_mask
 
+    def make_trace_map(self, med: Optional[np.ndarray] = None,
+                       cube: Optional[DataCube] = None, log: bool = True):
+        """
+        Make a trace map from the median image or cube and write to POS_FILE
+
+        :param med:
+        :param cube:
+        :param log:
+        :return:
+        """
+        # set fucntion name
+        func_name = f'{__NAME__}.{self.name}.make_trace_map()'
+        # get required parameters from params
+        gen_params = self.params.get('GENERAL')
+        wlc_gen_params = self.params.get('WLC.GENERAL')
+        xoffset = wlc_gen_params.rget('X_TRACE_OFFSET', required=True,
+                                      func=func_name)
+        yoffset = wlc_gen_params.rget('Y_TRACE_OFFSET', required=True,
+                                      func=func_name)
+        # log that we don't have a POS_FILE and are creating one
+        if log:
+            msg = 'No POS_FILE defined for mode={0} - creating trace map'
+            margs = [self.name]
+            WLOG(self.params, 'warning', msg.format(*margs))
+        # get the wave grid from the parameters
+        xpix, wavegrid = self.get_wavegrid(return_xpix=True)
+        # -----------------------------------------------------------------
+        # deal with having a median supplied (and no temp clean nan)
+        if med is not None:
+            med = np.array(med)
+        # deal with having a cube supplied (and no temp clean nan)
+        elif cube is not None:
+            # Exact per-pixel median of all integrations in tiles.
+            med = cube.nanmedian('FLUX', axis=0)
+        # else raise exception
+        else:
+            emsg = 'No med/cube provided'
+            emsg += '\n function {0} must set med or cube'
+            eargs = [func_name]
+            raise exceptions.SossisseException(emsg.format(*eargs))
+        # -----------------------------------------------------------------
+        # get the indices of the median image
+        pixy, pixx = np.indices(med.shape)
+        # calculate the sum and running sum of the median image
+        s1 = np.nansum(pixy * med, axis=0)
+        s2 = np.nansum(med, axis=0)
+        # get the indices along the x direction
+        index = np.arange(med.shape[1])
+        # make a mask for values which will be considered as part of
+        #    the trace
+        is_flux = s2 > np.nanpercentile(s2, 95) / 5
+        # fit the indices robustly (with a quadratic
+        trace_fit_args = [index[is_flux], s1[is_flux] / s2[is_flux]]
+        trace_fit_kwargs = dict(degree=2, nsigcut=4)
+        trace_fit = mp.robust_polyfit(*trace_fit_args, **trace_fit_kwargs)
+        tfit, tmask = trace_fit
+        # push this into a trace map table
+        tracetable = Table()
+        tracetable['X'] = index
+        tracetable['Y'] = np.polyval(tfit + yoffset, index + xoffset)
+        tracetable['WAVELENGTH'] = np.full(len(index), np.nan)
+        # push in the wave sol
+        valid_wave = np.array(xpix, dtype=int)
+        tracetable['WAVELENGTH'][valid_wave] = wavegrid[valid_wave]
+        # print that we are writing pos file
+        if log:
+            msg = 'Writing POS_FILE={0}'
+            margs = [gen_params['POS_FILE']]
+            WLOG(self.params, 'info', msg.format(*margs))
+        # write trace file
+        tracetable.write(gen_params['POS_FILE'], overwrite=True)
 
 class JWST_NIRSPEC_PRISM(JWST_NIRSPEC):
     """Configure NIRSpec BOTS prism processing on isolated detector grids."""
