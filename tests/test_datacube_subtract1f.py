@@ -148,7 +148,7 @@ def make_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     instrument.name = 'TEST'
     instrument.params = ParamDict()
     instrument.params.set('GENERAL.USE_TEMPORARY', False, source='test')
-    instrument.params.set('WLC.INPUTS.APPLY_1F_CORR', True, source='test')
+    instrument.params.set('WLC.GENERAL.APPLY_1F_CORR', True, source='test')
     instrument.params.set('WLC.GENERAL.DEGREE_1F_CORR', degree,
                           source='test')
     paths = dict(MEDIAN_IMAGE_FILE=str(tmp_path / 'median.fits'))
@@ -273,7 +273,7 @@ def test_disabled_subtract1f_has_no_file_io(monkeypatch: pytest.MonkeyPatch
     instrument = Instrument.__new__(Instrument)
     instrument.name = 'TEST'
     instrument.params = ParamDict()
-    instrument.params.set('WLC.INPUTS.APPLY_1F_CORR', False,
+    instrument.params.set('WLC.GENERAL.APPLY_1F_CORR', False,
                           source='test')
     manager = DataCube(max_integrations=2)
 

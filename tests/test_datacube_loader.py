@@ -29,6 +29,14 @@ def make_loader(tmp_path, monkeypatch, limit=1, bin_size=1,
     params.set('GENERAL.MAX_INTEGRATIONS', limit, source='test')
     params.set('GENERAL.MAX_MATH_MEMORY_GB', 8.0, source='test')
     params.set('GENERAL.USE_TEMPORARY', False, source='test')
+    params.set('GENERAL.APPLY_FLAT_FIELD', True, source='test')
+    params.set('GENERAL.DO_BACKGROUND', False, source='test')
+    params.set('WLC.INPUTS.APPLY_DQ_FLAGS', True, source='test')
+    switch_defaults = dict(LOW_PASS_FILTER=True, PATCH_ISOLATED_BADS=True,
+                           REMOVE_COSMIC_RAYS=True, APPLY_1F_CORR=True,
+                           RECENTER_TRACE_POSITION=True)
+    for switch_name, switch_value in switch_defaults.items():
+        params.set(f'WLC.GENERAL.{switch_name}', switch_value, source='test')
     params.set('WLC.LMODEL.DATA_BIN_TIME', bin_size > 1, source='test')
     params.set('WLC.LMODEL.DATA_BIN_SIZE', bin_size, source='test')
     instrument = instrument_class.__new__(instrument_class)
@@ -47,6 +55,38 @@ def make_loader(tmp_path, monkeypatch, limit=1, bin_size=1,
     monkeypatch.setattr(instrument, 'load_cube', forbidden)
     monkeypatch.setattr(instrument, 'bin_cube', forbidden)
     return instrument, variables
+
+
+@pytest.mark.parametrize(
+    ('method_name', 'switch_key', 'extra_args'),
+    [('apply_flat_field', 'GENERAL.APPLY_FLAT_FIELD', []),
+     ('apply_dq', 'WLC.INPUTS.APPLY_DQ_FLAGS', []),
+     ('remove_background', 'GENERAL.DO_BACKGROUND', []),
+     ('low_pass_filter', 'WLC.GENERAL.LOW_PASS_FILTER', []),
+     ('patch_isolated_bads', 'WLC.GENERAL.PATCH_ISOLATED_BADS', []),
+     ('remove_cosmic_rays', 'WLC.GENERAL.REMOVE_COSMIC_RAYS', []),
+     ('clean_residual_1f', 'WLC.GENERAL.APPLY_1F_CORR',
+      ['median', 'amps', 'mask']),
+     ('recenter_trace_position', 'WLC.GENERAL.RECENTER_TRACE_POSITION',
+      ['median'])])
+def test_disabled_reconstruction_stages_only_read_switch(
+        method_name: str, switch_key: str, extra_args: list[str]) -> None:
+    """Every processing stage exits before calibration, settings or I/O."""
+    instrument = Instrument.__new__(Instrument)
+    instrument.name = 'TEST'
+    instrument.params = ParamDict()
+    instrument.params.set(switch_key, False, source='test')
+    manager = DataCube(max_integrations=2)
+    if method_name == 'recenter_trace_position':
+        first_arg = np.ones((2, 4), dtype=bool)
+    else:
+        first_arg = manager
+    values = dict(median=np.ones((2, 4)), amps=np.ones(0),
+                  mask=np.ones((2, 4), dtype=bool))
+    call_args = [first_arg] + [values[name] for name in extra_args]
+    result = getattr(instrument, method_name)(*call_args)
+    assert result is first_arg
+    assert manager.current_infiles == []
 
 
 def write_segment(tmp_path, start, count=3, synthetic=False):

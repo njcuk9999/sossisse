@@ -176,7 +176,8 @@ def test_disabled_dq_reads_only_switch(tmp_path, monkeypatch):
     """Disabling needs no whitelist, reuse setting or image/file access."""
     instrument, manager, _ = make_dq_case(tmp_path, monkeypatch)
     before = manager.current_infiles.copy()
-    instrument.params.set('WLC.INPUTS.APPLY_DQ_FLAGS', False, source='test')
+    instrument.params.set('WLC.INPUTS.APPLY_DQ_FLAGS', False,
+                          source='test')
     original_read = instrument.params.rget
     reads = []
 

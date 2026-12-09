@@ -181,23 +181,24 @@ CDict.add('PREFIX', value=None, dtype=str, not_none=False,
           source=__NAME__, user=False, active=False, group=cgroup,
           description='The common prefix based on the raw files (set in code)')
 # -----------------------------------------------------------------------------
-# background file --> leave as None if the is no background available for
+# background file --> leave as None if there is no background available for
 #                     the mode - if empty DO_BACKGROUND is set to False
-#                     regardless of the value
+#                     regardless of its value
 CDict.addc('BKGFILE', value=None, dtype=str,
            source=__NAME__, user=True, active=True, group=cgroup,
            description='Background model file. Leave empty if there is no '
-                       'background for this mode (DO_BACKGROUND is then '
-                       'set to False regardless of its value).',
+                       'background for this mode (DO_BACKGROUND is then set '
+                       'to False regardless of its value).',
            const_class=FileObjectConst, exception=CONST_EXCEPTION,
            path_key='PATHS.CALIBPATH',
            example='model_background256.fits')
 # -----------------------------------------------------------------------------
-# do background correction - must have BKGFILE defined to do this
+# background correction remains independently switchable when a file exists
 CDict.add('DO_BACKGROUND', value=False, dtype=bool, tex_arg=True,
           source=__NAME__, user=True, active=True, group=cgroup,
-          description='Do background correction - must have BKGFILE '
-                      'defined to do this')
+          description='Enable the configured BKGFILE correction. Disable to '
+                      'retain uncorrected input products even when BKGFILE '
+                      'is set.')
 # -----------------------------------------------------------------------------
 # flat field file --> leave as None if there is no flat field available
 #                     for the mode
@@ -208,6 +209,14 @@ CDict.addc('FLATFILE', value=None, dtype=str,
            const_class=FileObjectConst, exception=CONST_EXCEPTION,
            path_key='PATHS.CALIBPATH',
            example='jwst_niriss_flat_0275.fits')
+# -----------------------------------------------------------------------------
+CDict.add('APPLY_FLAT_FIELD', value=True, dtype=bool, tex_arg=True,
+          source=__NAME__, user=True, active=True, group=cgroup,
+          description='Apply flat-field correction when FLATFILE is set.',
+          long_description=('When true, each integration is divided by the '
+                            'configured FLATFILE and its uncertainties are '
+                            'updated. Disable to keep the uncorrected input '
+                            'products even when a flat file is available.'))
 # -----------------------------------------------------------------------------
 # trace position file
 CDict.addc('POS_FILE', value=None, dtype=str,
@@ -401,11 +410,9 @@ CDict.add_group(cgroup,
                 source=__NAME__, user=True, active=True)
 
 # -----------------------------------------------------------------------------
-# Apply DQ flags
 CDict.add('APPLY_DQ_FLAGS', value=True, dtype=bool, source=__NAME__,
-          user=True, active=True, group=cgroup, tex_arg = True,
-          description='Mask samples using the configured data-quality flags.')
-
+          user=True, active=True, group=cgroup, tex_arg=True,
+          description='Apply the configured data-quality masking rules.')
 # -----------------------------------------------------------------------------
 CDict.add('DQ_METHOD', value='both', dtype=str,
           options=['per integration', 'across timeseries', 'both'],
@@ -436,12 +443,6 @@ CDict.add('DQ_THRESHOLD', value=0.1, dtype=float, minimum=0, maximum=1,
                              'passes. The value applies to "across timeseries" '
                              'and "both"; 0 rejects any bad integration and '
                              '1 permits the entire timeseries.'))
-# -----------------------------------------------------------------------------
-# Correct 1/f
-CDict.add('APPLY_1F_CORR', value=True, dtype=bool, source=__NAME__,
-          user=True, active=True, group=cgroup, tex_arg = True,
-          description='Apply the configured 1/f detector-noise correction.')
-
 # -----------------------------------------------------------------------------
 # Integrations used to construct a model PSF.
 #     This should be a list of [start, end] lists
@@ -591,6 +592,10 @@ CDict.add_group(cgroup, source=__NAME__, user=True, active=True,
                 description='Definition of inputs related to handling of '
                             'the data within each frame')
 # -----------------------------------------------------------------------------
+CDict.add('LOW_PASS_FILTER', value=True, dtype=bool, tex_arg=True,
+          source=__NAME__, user=True, active=True, group=cgroup,
+          description='Apply the column low-pass filter correction.')
+# -----------------------------------------------------------------------------
 # whether to patch isolated bad pixels
 CDict.add('PATCH_ISOLATED_BADS', value=True, dtype=bool, tex_arg = True,
           source=__NAME__, user=True, active=True, group=cgroup,
@@ -612,6 +617,14 @@ CDict.add('COSMIC_RAY_SIGMA', value=5, dtype=float, minimum=0, tex_arg = True,
           source=__NAME__, user=True, active=True, group=cgroup,
           description='sigma to flag cosmic rays at (away from the '
                       'mean)')
+# -----------------------------------------------------------------------------
+CDict.add('APPLY_1F_CORR', value=True, dtype=bool, tex_arg=True,
+          source=__NAME__, user=True, active=True, group=cgroup,
+          description='Apply the configured residual 1/f correction.',
+          long_description=('When true, clean_residual_1f subtracts the '
+                            'configured column correction after median-stack '
+                            'construction. Disable to retain the uncorrected '
+                            'working products.'))
 # -----------------------------------------------------------------------------
 # median of baseline values for reference trace construction.
 # If set to false, then we have the median of the entire timeseries

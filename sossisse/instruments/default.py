@@ -279,11 +279,12 @@ class Instrument:
         """
         # set function name
         # func_name = f'{__NAME__}.update_meta_data()'
-        do_background = self.params.rget('GENERAL.DO_BACKGROUND', required=True)
         # set up storage
         meta_data = dict()
         # get wlc general properties
         wlc_gen_params = self.params.get('WLC.GENERAL')
+        do_background = self.params.rget('GENERAL.DO_BACKGROUND',
+                                         required=True)
         # get cds_ids
         cds_ids = self.params['WLC.INPUTS.CDS_IDS']
         # ---------------------------------------------------------------------
@@ -1010,12 +1011,20 @@ class Instrument:
         the next filenames only after every expected output validates.
 
         :param datacube: manager of the current aligned SCI/ERR/DQ FITS blocks
-        :return: the same manager, advanced to the successful flat stage
+        :return: same manager, advanced by flat correction or unchanged when
+                 GENERAL.APPLY_FLAT_FIELD is false
         """
         # ---------------------------------------------------------------------
         # Resolve the calibration and identify the expected next products.
         # ---------------------------------------------------------------------
         func_name = f'{__NAME__}.apply_flat_field()'
+        apply_flat = self.params.rget('GENERAL.APPLY_FLAT_FIELD',
+                                      required=True, func=func_name)
+        if not apply_flat:
+            msg = ('GENERAL.APPLY_FLAT_FIELD=False. '
+                   'Not applying flat field')
+            WLOG(self.params, 'info', msg)
+            return datacube
         # Working products are always written. This flag only allows reuse of
         # a complete, validated flat stage from an earlier run.
         use_temp = self.params.rget('GENERAL.USE_TEMPORARY', required=True,
@@ -1370,15 +1379,16 @@ class Instrument:
         """
         # Read only the enable switch until this stage is actually requested.
         func_name = f'{__NAME__}.apply_dq()'
-        input_params = self.params.get('WLC.INPUTS')
-        apply_dq_flags = input_params.rget('APPLY_DQ_FLAGS', required=True,
-                                           func=func_name)
+        apply_dq_flags = self.params.rget('WLC.INPUTS.APPLY_DQ_FLAGS',
+                                          required=True, func=func_name)
         if not apply_dq_flags:
-            msg = 'WLC.INPUTS.APPLY_DQ_FLAGS = False. Not applying DQ flags'
+            msg = ('WLC.INPUTS.APPLY_DQ_FLAGS=False. '
+                   'Not applying DQ flags')
             WLOG(self.params, 'info', msg)
             return datacube
 
         # Validate before reading images; ParamDict callers may bypass Const.
+        input_params = self.params.get('WLC.INPUTS')
         valid_dq = input_params.rget('VALID_DQ', required=True, func=func_name)
         if (not isinstance(valid_dq, list) or not valid_dq
             or any(isinstance(value, (bool, np.bool_))
@@ -1506,12 +1516,10 @@ class Instrument:
         # Skip before any calibration, cache or science access.
         do_background = self.params.rget('GENERAL.DO_BACKGROUND',
                                          required=True, func=func_name)
-        # deal with not doing background correction
         if not do_background:
-            # print progress
-            msg = 'We do not clean background. GENERAL.DO_BACKGROUND=False'
-            WLOG(self.params, 'warning', msg)
-            # Keep the original working products active.
+            msg = ('GENERAL.DO_BACKGROUND=False. '
+                   'Not removing background')
+            WLOG(self.params, 'info', msg)
             return datacube
         # update the meta data
         self.update_meta_data()
@@ -1673,17 +1681,25 @@ class Instrument:
 
         :param datacube: active normalized SCI/ERR/DQ stage, including any
                          jump-local selection or earlier processing stages
-        :return: same manager, advanced only after writes and plot succeed
+        :return: same manager, advanced only after writes and plot succeed,
+                 or unchanged when WLC.GENERAL.LOW_PASS_FILTER is false
         :raises MemoryError: if the exact mean cannot fit the math budget
         :raises ValueError: if products or alignment fail validation
         :raises OSError: if a working product cannot be read or written
         :raises Exception: propagate filtering/plot errors without committing
         """
         func_name = f'{__NAME__}.low_pass_filter()'
+        low_pass_filter = self.params.rget('WLC.GENERAL.LOW_PASS_FILTER',
+                                          required=True, func=func_name)
+        if not low_pass_filter:
+            msg = ('WLC.GENERAL.LOW_PASS_FILTER=False. '
+                   'Not applying low-pass filter')
+            WLOG(self.params, 'info', msg)
+            return datacube
         # Working products are mandatory; USE_TEMPORARY controls reuse only.
         use_temp = self.params.rget('GENERAL.USE_TEMPORARY', required=True,
                                     func=func_name)
-        # No low-pass enable/calibration settings exist in the legacy stage.
+        # Preserve the fixed scientific settings of the legacy stage.
         percentile = 50
         filter_width = 25
         signature = dict(percentile=percentile, filter_width=filter_width,
@@ -2588,7 +2604,7 @@ class Instrument:
         :param amps: mutable per-integration amplitude vector
         :param trace_mask: Boolean map marking trace pixels
         :return: same manager, advanced to the ``subtract_1f`` products unless
-                 WLC.INPUTS.APPLY_1F_CORR is false, when it is unchanged
+                 WLC.GENERAL.APPLY_1F_CORR is false, when it is unchanged
         :raises ValueError: if planned product blocks fail validation
         :raises OSError: if a product or median image cannot be written/read
         :raises Exception: propagate subtraction and plot errors uncommitted
@@ -2596,11 +2612,11 @@ class Instrument:
         # Keep the function identity stable for parameter diagnostics.
         func_name = f'{__NAME__}.{self.name}.clean_residual_1f()'
         # Read the feature switch before touching DataCube products or paths.
-        apply_1f_corr = self.params.rget('WLC.INPUTS.APPLY_1F_CORR',
+        apply_1f_corr = self.params.rget('WLC.GENERAL.APPLY_1F_CORR',
                                          required=True, func=func_name)
         if not apply_1f_corr:
             # A disabled stage leaves files and amplitudes untouched.
-            msg = ('WLC.INPUTS.APPLY_1F_CORR=False. '
+            msg = ('WLC.GENERAL.APPLY_1F_CORR=False. '
                    'Not applying 1/f correction')
             WLOG(self.params, 'info', msg)
             return datacube
