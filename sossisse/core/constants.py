@@ -297,7 +297,7 @@ CDict.add('SAVE_RESULTS', value=True, dtype=bool,
 # Define which orders to use e.g.
 # - 1
 # - 2
-CDict.add('TRACES', value=None, dtype=list,
+CDict.add('TRACES', value=None, dtype=list, dtypei=int,
           source=__NAME__, user=True, active=True, group=cgroup,
           tex_arg=True,
           description='Trace identifiers to extract, such as [1] or [1, 2].',
