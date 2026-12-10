@@ -2163,7 +2163,7 @@ class Instrument:
         # ---------------------------------------------------------------------
         # deal with wavelength domain cut down
         if self.params['GENERAL.WLC_DOMAIN'] is not None:
-            trace_mask = self.apply_wavelength_domain(trace_mask)
+            trace_mask = self.apply_wavelength_domain(trace_mask, log=log)
         # ---------------------------------------------------------------------
         # plot the trace mask
         if not no_plot:
@@ -3675,7 +3675,7 @@ class Instrument:
         # deal with WLC domain
         if self.params['GENERAL.WLC_DOMAIN'] is not None:
             msg = 'Domain:\t {0:.3f} -- {1:.3f} um'
-            margs = self.params['WLO_DOMAIN']
+            margs = self.params['WLC_DOMAIN']
             WLOG(self.params, 'info', msg.format(*margs))
         else:
             msg = ('Full domain included, parameter GENERAL.WLC_DOMAIN '
