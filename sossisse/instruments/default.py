@@ -3675,7 +3675,7 @@ class Instrument:
         # deal with WLC domain
         if self.params['GENERAL.WLC_DOMAIN'] is not None:
             msg = 'Domain:\t {0:.3f} -- {1:.3f} um'
-            margs = self.params['WLC_DOMAIN']
+            margs = self.params['GENERAL.WLC_DOMAIN']
             WLOG(self.params, 'info', msg.format(*margs))
         else:
             msg = ('Full domain included, parameter GENERAL.WLC_DOMAIN '
