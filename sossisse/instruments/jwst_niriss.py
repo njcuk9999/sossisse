@@ -18,6 +18,7 @@ from astropy.io import fits
 from scipy.interpolate import InterpolatedUnivariateSpline as ius
 from astropy.table import Table
 
+from aperocore.core import drs_log
 from sossisse.core import base
 from sossisse.core import io
 from sossisse.core import exceptions
@@ -36,6 +37,7 @@ __NAME__ = 'sossisse.instruments.jwst_niriss'
 __version__ = base.__version__
 __date__ = base.__date__
 __authors__ = base.__authors__
+WLOG = drs_log.wlog
 
 
 # =============================================================================
