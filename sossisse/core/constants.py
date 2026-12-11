@@ -415,7 +415,7 @@ CDict.add('APPLY_DQ_FLAGS', value=True, dtype=bool, source=__NAME__,
           description='Apply the configured data-quality masking rules.')
 # -----------------------------------------------------------------------------
 CDict.add('DQ_METHOD', value='both', dtype=str,
-          options=['per integration', 'across timeseries', 'both'],
+          options=['per_integration', 'across_timeseries', 'both'],
           source=__NAME__, user=True, active=True, tex_arg=True, group=cgroup,
           description='DQ masking mode: per integration, across timeseries, '
                       'or both.',
