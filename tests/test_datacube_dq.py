@@ -5,6 +5,7 @@
 from pathlib import Path
 from typing import cast
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 from astropy.io import fits
@@ -16,6 +17,7 @@ from sossisse.core import base
 from sossisse.core import constants
 from sossisse.core import const_funcs
 from sossisse.core import exceptions
+from sossisse.general import plots
 from sossisse.instruments import default as default_instrument
 from test_datacube_fits import collect
 from test_datacube_loader import make_loader
@@ -69,7 +71,14 @@ def make_dq_case(tmp_path, monkeypatch, limit=2, selection=None):
                           source='test')
     instrument.params.set('WLC.INPUTS.DQ_METHOD', 'both', source='test')
     instrument.params.set('WLC.INPUTS.DQ_THRESHOLD', 1.0, source='test')
+    plot_path = tmp_path / 'plots'
+    plot_path.mkdir(exist_ok=True)
+    instrument.params.set('PATHS.PLOT_PATH', str(plot_path), source='test')
+    instrument.params.set('PLOTS.FIGURE_TYPES', [], source='test')
+    instrument.params.set('PLOTS.SHOW', False, source='test')
     instrument._jump_slice = selection
+    instrument._trace_suffix = ''
+    instrument._jump_suffix = ''
     manager = instrument.load_data_with_dq()
     active = slice(None) if selection is None else slice(*selection)
     original = tuple(array[active] for array in (science, error, quality))
@@ -141,6 +150,83 @@ def test_per_integration_ignores_threshold(tmp_path, monkeypatch):
     instrument.params.set('WLC.INPUTS.DQ_METHOD', 'per integration', source='test')
     instrument.params.set('WLC.INPUTS.DQ_THRESHOLD', None, source='test')
     instrument.apply_dq(manager)
+
+
+@pytest.mark.parametrize('method', ['per integration', 'across timeseries',
+                                    'both'])
+def test_dq_diagnostic_extensions(tmp_path, monkeypatch, method):
+    instrument, manager, original = make_dq_case(tmp_path, monkeypatch)
+    instrument.params.set('WLC.INPUTS.DQ_METHOD', method, source='test')
+    instrument.params.set('WLC.INPUTS.DQ_THRESHOLD', 0.5, source='test')
+    instrument.apply_dq(manager)
+
+    accepted_dq = np.isin(original[2], [0, 2])
+    per_int_mask = (accepted_dq if method in ('per integration', 'both')
+                    else np.ones_like(accepted_dq))
+    across_time_frac = (~accepted_dq).mean(axis=0)
+    across_time_mask = (across_time_frac <= 0.5
+                        if method in ('across timeseries', 'both')
+                        else np.ones(accepted_dq.shape[1:], dtype=bool))
+    final_mask = per_int_mask & across_time_mask[None, :, :]
+    per_int_count = np.count_nonzero(~per_int_mask, axis=0)
+
+    per_int_blocks = []
+    final_blocks = []
+    for filename in manager.current_infiles:
+        assert '_dq_masks_' in filename
+        with fits.open(filename) as hdul:
+            hdul_names = {hdu.name for hdu in hdul}
+            assert {'DQ', 'PER_INT_MASK', 'PER_INT_COUNT',
+                    'ACROSS_TIME_FRAC', 'ACROSS_TIME_MASK',
+                    'FINAL_MASK'}.issubset(hdul_names)
+            per_int_blocks.append(hdul['PER_INT_MASK'].data.copy())
+            final_blocks.append(hdul['FINAL_MASK'].data.copy())
+            np.testing.assert_array_equal(hdul['PER_INT_COUNT'].data,
+                                          per_int_count)
+            np.testing.assert_array_equal(hdul['ACROSS_TIME_FRAC'].data,
+                                          across_time_frac)
+            np.testing.assert_array_equal(hdul['ACROSS_TIME_MASK'].data,
+                                          across_time_mask)
+            assert hdul['PER_INT_MASK'].data.dtype == np.dtype('uint8')
+            assert hdul['ACROSS_TIME_MASK'].data.dtype == np.dtype('uint8')
+            assert hdul['FINAL_MASK'].data.dtype == np.dtype('uint8')
+    np.testing.assert_array_equal(np.concatenate(per_int_blocks, axis=0),
+                                  per_int_mask)
+    np.testing.assert_array_equal(np.concatenate(final_blocks, axis=0),
+                                  final_mask)
+
+
+def test_dq_plot_layout(monkeypatch):
+    saved = {}
+
+    def capture(inst, outname, title, description, func_name):
+        saved['axes'] = plt.gcf().axes
+        saved['outname'] = outname
+        saved['title'] = title
+        saved['description'] = description
+        saved['suptitle'] = plt.gcf()._suptitle.get_text()
+
+    monkeypatch.setattr(plots, 'save_show_plot', capture)
+    per_int_count = np.array([[0, 1], [2, 0]])
+    across_time_mask = np.array([[1, 0], [1, 1]])
+    across_time_frac = np.array([[0., 0.25], [0.5, 1.]])
+    final_count = np.array([[0, 6], [2, 6]])
+    plots.plot_dq_masks(None, per_int_count, across_time_mask,
+                        across_time_frac, final_count, 'both', 0.25, [0, 2])
+
+    assert saved['outname'] == 'dq_masks'
+    assert 'DQ_METHOD=both' in saved['title']
+    assert 'DQ_THRESHOLD=0.25' in saved['title']
+    assert 'VALID_DQ=[0, 2]' in saved['title']
+    assert saved['suptitle'] == saved['title']
+    assert 'PER_INT_COUNT' in saved['description']
+    titles = [axis.get_title() for axis in saved['axes'][:4]]
+    assert titles == [
+        'PER_INT_MASK rejection count (PER_INT_COUNT)',
+        'ACROSS_TIME_MASK (1 accepted, 0 rejected)',
+        'ACROSS_TIME_FRAC (bad DQ fraction)',
+        'FINAL_MASK rejection count']
+    plt.close('all')
 
 
 @pytest.mark.parametrize('method', ['unknown', [], np.array(['both'])])
@@ -303,7 +389,8 @@ def test_dq_reuse_skips_all_image_reads(tmp_path, monkeypatch, reuse):
     assert writes == ([] if reuse else paths)
 
 
-@pytest.mark.parametrize('damage', ['missing', 'header', 'shape'])
+@pytest.mark.parametrize('damage', ['missing', 'header', 'shape',
+                                   'diagnostic'])
 def test_dq_partial_cache_is_rewritten(tmp_path, monkeypatch, damage):
     """A cache hit requires every planned product to be valid."""
     instrument, manager, _ = make_dq_case(tmp_path, monkeypatch)
@@ -316,8 +403,10 @@ def test_dq_partial_cache_is_rewritten(tmp_path, monkeypatch, damage):
             if damage == 'header':
                 primary = cast(fits.PrimaryHDU, hdul[0])
                 primary.header['PRODUCT'] = 'wrong-stage-identity'
-            else:
+            elif damage == 'shape':
                 hdul['DQ'] = fits.ImageHDU(np.zeros((1, 1, 1)), name='DQ')
+            else:
+                del hdul['FINAL_MASK']
     instrument.params.set('GENERAL.USE_TEMPORARY', True, source='test')
     manager = instrument.load_data_with_dq()
     writes = []

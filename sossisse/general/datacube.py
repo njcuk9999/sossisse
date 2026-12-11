@@ -334,40 +334,69 @@ class DataCube:
 
     def write_product(self, product: '_Product',
                       arrays: dict[str, NDArray[Any]]) -> None:
-        """Atomically write a bounded floating SCI/ERR/DQ FITS block.
+        """Atomically write a bounded SCI/ERR/DQ FITS product.
 
         :param product: destination path, expected 3-D shape and FITS header
-        :param arrays: dictionary with exactly FLUX, ERR and DQ keys, each
-               array matching ``product.shape``; store FLUX as SCI;
-                   convert numeric/Boolean values to float64, keeping NaNs
-                   without changing the dictionary or its input arrays
+        :param arrays: FLUX/ERR/DQ arrays plus, for DQ diagnostics only, the
+               complete PER_INT_MASK/PER_INT_COUNT/ACROSS_TIME_FRAC/
+               ACROSS_TIME_MASK/FINAL_MASK set
         :return: None; create parent directories and replace the destination
                  atomically, removing the temporary file even on failure
         :raises ValueError: if payload keys, named array shapes or integration
-                    limit fail, or values cannot be converted to float
-        :raises TypeError: if values cannot be converted to floating point
+                    limit fail, or values cannot be converted to storage dtype
+        :raises TypeError: if values cannot be converted to storage dtype
         :raises OSError: if directory creation, FITS writing or rename fails
         """
-        # Reject misalignment before replacing any successful product file.
-        expected_keys = {'FLUX', 'ERR', 'DQ'}
-        if set(arrays) != expected_keys:
-            missing = sorted(expected_keys.difference(arrays))
-            unexpected = sorted(set(arrays).difference(expected_keys))
-            raise ValueError('Product requires exactly FLUX/ERR/DQ keys; '
+        base_keys = {'FLUX', 'ERR', 'DQ'}
+        diagnostic_keys = {'PER_INT_MASK', 'PER_INT_COUNT',
+                           'ACROSS_TIME_FRAC', 'ACROSS_TIME_MASK',
+                           'FINAL_MASK'}
+        supplied_keys = set(arrays)
+        valid_keys = (supplied_keys == base_keys
+                      or (product.header.get('STAGE') == 'dq_masks'
+                          and supplied_keys == base_keys | diagnostic_keys))
+        if not valid_keys:
+            missing = sorted(base_keys.difference(arrays))
+            unexpected = sorted(supplied_keys.difference(
+                base_keys | diagnostic_keys))
+            raise ValueError('Product requires exactly FLUX/ERR/DQ keys, '
+                             'or the complete DQ diagnostic payload; '
                              f'missing: {missing}; unexpected: {unexpected}')
-        for name in ('FLUX', 'ERR', 'DQ'):
+        for name in base_keys:
             if arrays[name].shape != product.shape:
                 raise ValueError(f'Product {name} shape {arrays[name].shape} '
                                  f'does not match expected {product.shape}')
+        if diagnostic_keys.issubset(supplied_keys):
+            for name in ('PER_INT_MASK', 'FINAL_MASK'):
+                if arrays[name].shape != product.shape:
+                    raise ValueError(
+                        f'Product {name} shape {arrays[name].shape} does not '
+                        f'match expected {product.shape}')
+            spatial_shape = product.shape[1:]
+            for name in ('PER_INT_COUNT', 'ACROSS_TIME_FRAC',
+                         'ACROSS_TIME_MASK'):
+                if arrays[name].shape != spatial_shape:
+                    raise ValueError(
+                        f'Product {name} shape {arrays[name].shape} does not '
+                        f'match expected {spatial_shape}')
         if product.shape[0] > self.max_integrations:
             raise ValueError('Product exceeds max_integrations')
-        # Primary metadata describes the identity of all three extensions.
         hdus = fits.HDUList([fits.PrimaryHDU(header=product.header)])
         for name, extension in (('FLUX', 'SCI'), ('ERR', 'ERR'),
                                 ('DQ', 'DQ')):
             # Floating DQ preserves the previous representation and NaNs.
             hdus.append(fits.ImageHDU(np.asarray(arrays[name], dtype=float),
                                       name=extension))
+        if diagnostic_keys.issubset(supplied_keys):
+            diagnostic_specs = (
+                ('PER_INT_MASK', np.uint8),
+                ('PER_INT_COUNT', np.int64),
+                ('ACROSS_TIME_FRAC', np.float64),
+                ('ACROSS_TIME_MASK', np.uint8),
+                ('FINAL_MASK', np.uint8))
+            for name, dtype in diagnostic_specs:
+                values = np.asarray(arrays[name], dtype=dtype)
+                hdus.append(fits.ImageHDU(values, name=name))
         destination = Path(product.filename)
         destination.parent.mkdir(parents=True, exist_ok=True)
         # A same-directory temporary file permits an atomic final rename.
@@ -789,8 +818,9 @@ def _initial_product(record: _RawFile, start: int, stop: int, offset: int,
                              conversion_signature, __version__])
     # The prefix already carries instrument-defined detector/jump suffixes.
     prefix = Path(product_prefix)
-    base = (f'{prefix.stem}_seg{record.start:06d}-{record.end:06d}'
-            f'_int{start:06d}-{stop:06d}')
+    global_start = offset + start
+    global_stop = offset + stop
+    base = f'{prefix.stem}_int{global_start:06d}-{global_stop:06d}'
     name = f'{base}_{identity[:_NAME_HASH_LEN]}.fits'
     header = fits.Header()
     # Later stages reuse this block base rather than the parent filename.
@@ -831,8 +861,9 @@ def _inspect_product(filename: str | os.PathLike[str], limit: int) -> _Product:
     """
     with fits.open(filename, memmap=False, lazy_load_hdus=True) as hdul:
         header = cast(fits.PrimaryHDU, hdul[0]).header.copy()
+        expected_count = 9 if header.get('STAGE') == 'dq_masks' else 4
         if (header.get('DCVER') != 1 or not header.get('PRODUCT')
-                or not header.get('STAGE') or len(hdul) != 4):
+                or not header.get('STAGE') or len(hdul) != expected_count):
             raise ValueError(f'{filename}: invalid normalized product header')
         # Reopened products must carry all required alignment metadata.
         for key in _alignment_keys():
@@ -865,11 +896,21 @@ def _inspect_product(filename: str | os.PathLike[str], limit: int) -> _Product:
                 <= selection_stop
                 or crop_stop - crop_start != shape[-1]):
             raise ValueError(f'{filename}: inconsistent product alignment')
-        for name in ('SCI', 'ERR', 'DQ'):
+        required_extensions: list[tuple[str, tuple[int, ...], int]] = [
+            ('SCI', shape, -64), ('ERR', shape, -64), ('DQ', shape, -64)]
+        if header['STAGE'] == 'dq_masks':
+            required_extensions.extend([
+                ('PER_INT_MASK', shape, 8),
+                ('PER_INT_COUNT', shape[1:], 64),
+                ('ACROSS_TIME_FRAC', shape[1:], -64),
+                ('ACROSS_TIME_MASK', shape[1:], 8),
+                ('FINAL_MASK', shape, 8)])
+        for name, expected_shape, bitpix in required_extensions:
             hdu = cast(fits.ImageHDU, hdul[name])
-            if (_image_shape(hdu, filename, (3,)) != shape
-                    or hdu.header['BITPIX'] != -64):
-                raise ValueError(f'{filename}: inconsistent extension shapes')
+            dimensions = (len(expected_shape),)
+            if (_image_shape(hdu, filename, dimensions) != expected_shape
+                    or hdu.header['BITPIX'] != bitpix):
+                raise ValueError(f'{filename}: inconsistent {name} extension')
             # Header axes alone cannot catch a truncated image payload.
             info = hdu.fileinfo()
             if (info is None or os.path.getsize(filename)

@@ -1369,10 +1369,12 @@ class Instrument:
 
         :param datacube: bounded, aligned SCI/ERR/DQ working-product manager
         :return: same manager; rejected SCI becomes NaN and ERR becomes inf,
-                 DQ is unchanged. Disabled processing performs no file I/O
-                 or further setting reads. Enabled processing writes bounded
-                 dq-stage FITS products and publishes only a complete stage.
-                 USE_TEMPORARY permits reuse only of an entirely valid set.
+                 DQ is unchanged. Enabled processing writes bounded temporary
+                 dq_masks products containing PER_INT_MASK, PER_INT_COUNT,
+                 ACROSS_TIME_FRAC, ACROSS_TIME_MASK and FINAL_MASK, then saves
+                 a four-panel diagnostic plot. Disabled processing performs no
+                 file I/O or further setting reads. USE_TEMPORARY permits reuse
+                 only of an entirely valid set.
         :raises SossisseConstantException: for invalid whitelist or fractions
         :raises ValueError: for invalid or incomplete output products
         :raises OSError: for read/write failures; active inputs stay unchanged
@@ -1426,29 +1428,29 @@ class Instrument:
             rules.append('per-integration-dq')
         if across_timeseries:
             rules.append('timeseries-dq')
-        signature: Dict[str, Any] = dict(rules=rules, valid_dq=sorted(valid_dq))
+        signature: Dict[str, Any] = dict(
+            rules=rules, valid_dq=sorted(valid_dq), diagnostics='dq-v1')
         if across_timeseries:
             signature['threshold'] = threshold
-        products = datacube.plan_stage('dq', signature)
+        products = datacube.plan_stage('dq_masks', signature)
         if use_temp and datacube.products_valid(products):
             # A complete hit needs no science/DQ block reads or recounting.
             datacube.commit_products(products)
             return datacube
 
         # ---------------------------------------------------------------------
-        # First pass: count bad integrations across the active selection.
+        # First pass: retain global DQ fractions for diagnostics and masks.
         # ---------------------------------------------------------------------
-        pixel_mask = None
-        if across_timeseries:
-            bad_count = np.zeros(datacube.shape[1:], dtype=np.int64)
-            for _, arrays in datacube.iter_integrations():
-                quality = arrays['DQ']
-                bad_count += np.count_nonzero(~np.isin(quality, valid_dq), axis=0)
-                del quality, arrays
+        bad_count = np.zeros(datacube.shape[1:], dtype=np.int64)
+        for _, arrays in datacube.iter_integrations():
+            quality = arrays['DQ']
+            bad_count += np.count_nonzero(~np.isin(quality, valid_dq), axis=0)
+            del quality, arrays
 
+        n_integrations = len(datacube)
+        bad_fraction = bad_count / n_integrations
+        if across_timeseries:
             # A pixel passes when its bad fraction equals the threshold.
-            n_integrations = len(datacube)
-            bad_fraction = bad_count / n_integrations
             pixel_mask = bad_fraction <= threshold
             rejected_pixels = np.count_nonzero(~pixel_mask)
             total_pixels = pixel_mask.size
@@ -1462,9 +1464,13 @@ class Instrument:
                    f'bad samples={bad_samples}/{total_samples} '
                    f'({bad_fraction_all:.1%})')
             WLOG(self.params, 'info', msg)
+        else:
+            pixel_mask = np.ones(datacube.shape[1:], dtype=bool)
+        per_int_count = (bad_count if per_integration
+                         else np.zeros_like(bad_count))
 
         # ---------------------------------------------------------------------
-        # Second pass: mask science/errors and persist unchanged DQ per block.
+        # Second pass: persist science/errors and all applied mask diagnostics.
         # ---------------------------------------------------------------------
         for product, (_, arrays) in zip(products,
                                          datacube.iter_integrations()):
@@ -1472,18 +1478,28 @@ class Instrument:
             err = arrays['ERR']
             # The per-integration rule rejects only the samples with bad DQ.
             if per_integration:
-                sample_mask = np.isin(arrays['DQ'], valid_dq)
+                per_int_mask = np.isin(arrays['DQ'], valid_dq)
             else:
-                sample_mask = np.ones(flux.shape, dtype=bool)
-            # The timeseries rule additionally rejects all samples of pixels
-            # above the threshold, including samples with accepted DQ values.
-            if pixel_mask is not None:
-                sample_mask &= pixel_mask[None, :, :]
-            flux[~sample_mask] = np.nan
-            err[~sample_mask] = np.inf
+                per_int_mask = np.ones(flux.shape, dtype=bool)
+            # The timeseries rule rejects every sample of a failed pixel,
+            # including integrations whose individual DQ value is accepted.
+            final_mask = per_int_mask & pixel_mask[None, :, :]
+            product_arrays: dict[str, NDArray[Any]] = dict(arrays)
+            product_arrays['PER_INT_MASK'] = per_int_mask
+            product_arrays['PER_INT_COUNT'] = per_int_count
+            product_arrays['ACROSS_TIME_FRAC'] = bad_fraction
+            product_arrays['ACROSS_TIME_MASK'] = pixel_mask
+            product_arrays['FINAL_MASK'] = final_mask
+            flux[~final_mask] = np.nan
+            err[~final_mask] = np.inf
             # Atomic block writes do not publish partial stage filenames.
-            datacube.write_product(product, arrays)
-            del flux, err, arrays, sample_mask
+            datacube.write_product(product, product_arrays)
+            del flux, err, arrays, product_arrays, per_int_mask, final_mask
+        final_count = np.where(pixel_mask, per_int_count, n_integrations)
+        plot_threshold = threshold if across_timeseries else None
+        plot_args = [self, per_int_count, pixel_mask, bad_fraction,
+                     final_count, method, plot_threshold, sorted(valid_dq)]
+        plots.plot_dq_masks(*plot_args)
         # Failed counting/writes/validation leave the original stage active.
         datacube.commit_products(products)
         return datacube

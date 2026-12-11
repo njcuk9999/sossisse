@@ -180,7 +180,11 @@ def test_deterministic_detector_and_jump_products(tmp_path):
             manager.normalize([filename], prefix, integration_slice=(1, 4))
             assert manager.current_infiles == paths
             assert all(detector + jump in path for path in paths)
-            assert all('_seg000007-000011_int' in path for path in paths)
+            expected_ranges = ('_int000001-000003_',
+                               '_int000003-000004_')
+            assert all(any(value in path for value in expected_ranges)
+                       for path in paths)
+            assert all('_seg' not in path for path in paths)
             assert not names.intersection(paths)
             names.update(paths)
 

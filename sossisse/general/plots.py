@@ -1007,6 +1007,64 @@ def plot_flat_field(inst, frame0_before, frame0_after):
                    func_name)
 
 
+def plot_dq_masks(inst: Any, per_int_count: np.ndarray,
+                  across_time_mask: np.ndarray,
+                  across_time_frac: np.ndarray,
+                  final_count: np.ndarray, method: str,
+                  threshold: float | None, valid_dq: list[int]):
+    """Plot the applied DQ masks and the fractions behind them.
+
+    :param inst: Instrument instance used for plot output configuration
+    :param per_int_count: rejected integrations per pixel from DQ values
+    :param across_time_mask: 1 for pixels accepted by the timeseries rule
+    :param across_time_frac: actual fraction of bad DQ samples per pixel
+    :param final_count: rejected integrations after combining both rules
+    :param method: configured DQ masking method
+    :param threshold: configured timeseries fraction, or None when unused
+    :param valid_dq: sorted accepted DQ values
+    :return: None; save/show the figure through the standard plot helper
+    """
+    func_name = f'{__NAME__}.plot_dq_masks()'
+    threshold_text = 'not used' if threshold is None else f'{threshold:g}'
+    title = (f'Data-quality masks: DQ_METHOD={method}; '
+             f'DQ_THRESHOLD={threshold_text}; VALID_DQ={valid_dq}')
+    description = (
+        'DQ diagnostics for the active integration selection. '
+        'Top left: rejected integrations from PER_INT_MASK, summarized as '
+        'PER_INT_COUNT. Top right: ACROSS_TIME_MASK. Bottom left: '
+        'ACROSS_TIME_FRAC, the measured bad-DQ fraction before thresholding. '
+        'Bottom right: rejected integrations from FINAL_MASK. Masks use '
+        '1 = accepted and 0 = rejected; count panels show rejected frames.')
+    fig, frames = plt.subplots(nrows=2, ncols=2, figsize=(12, 10))
+    rejection_plots = (
+        (frames[0, 0], per_int_count,
+         'PER_INT_MASK rejection count (PER_INT_COUNT)'),
+        (frames[1, 1], final_count, 'FINAL_MASK rejection count'))
+    for frame, values, panel_title in rejection_plots:
+        vmax = max(1, int(np.max(values)))
+        image = frame.imshow(values, origin='lower', cmap='inferno',
+                             aspect='auto', interpolation='none',
+                             vmin=0, vmax=vmax)
+        frame.set(title=panel_title)
+        plt.colorbar(image, ax=frame, label='Rejected integrations')
+
+    image = frames[0, 1].imshow(
+        across_time_mask, origin='lower', cmap='RdYlGn', aspect='auto',
+        interpolation='none', vmin=0, vmax=1)
+    frames[0, 1].set(title='ACROSS_TIME_MASK (1 accepted, 0 rejected)')
+    plt.colorbar(image, ax=frames[0, 1], label='Accepted')
+
+    image = frames[1, 0].imshow(
+        across_time_frac, origin='lower', cmap='magma', aspect='auto',
+        interpolation='none', vmin=0, vmax=1)
+    frames[1, 0].set(title='ACROSS_TIME_FRAC (bad DQ fraction)')
+    plt.colorbar(image, ax=frames[1, 0], label='Bad fraction')
+
+    fig.suptitle(title, fontsize=12)
+    plt.tight_layout(rect=(0.0, 0.0, 1.0, 0.96))
+    save_show_plot(inst, 'dq_masks', title, description, func_name)
+
+
 def plot_heatmap(inst: Any, heat_map: np.ndarray, iframe_before: np.ndarray,
                  iframe_after: np.ndarray,
                  title: str, outname: str, clabel: str):
